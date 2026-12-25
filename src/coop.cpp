@@ -298,6 +298,7 @@ static bool Snapshot2() { // the guest's snapshot, with the players' numbers swa
     static FILE* df = getenv("COOP_DUMP") ? fopen(getenv("COOP_DUMP"), "wb") : 0; // measuring only: the frames for tests/frametest.cpp
     if (df) { u32 h[4] = { 0x504d5544, G(u32, 0x1c60534), (u32)m.cur, (u32)n }, k = ents.size(), l = g_snap.size(); fwrite(h, 1, 16, df); fwrite(buf, 1, m.cur, df); fwrite(&k, 1, 4, df); fwrite(ents.data(), 1, k, df); fwrite(&l, 1, 4, df); fwrite(g_snap.data(), 1, l, df); }
     if (!FrameFromDemo(msg, ents, n, g_snap, g_frame)) { Log("a frame does not parse"); return false; }
+    static FrameTimes times; FrameClocks(g_frame, times);
     return true;
 }
 // ---- the players' bodies move like the soldiers: the soldiers' animations, picked from what the player does
@@ -385,15 +386,16 @@ static void Share() { // a weapon one player picks up goes to the other one too,
         had[!n][w >> 5] |= 1u << (w & 31); Log("player %d has weapon %d from player %d", 2 - n, w, n + 1);
         if (empty) { if (n == 0) SelectHook(w, 0); else { u32 a = w, f = 0x532060; __asm__ volatile("xorl %%esi,%%esi\n call *%1" : "+a"(a), "+b"(f) : : "ecx", "edx", "esi", "memory", "cc"); } } }
 }
-// A player moves by their own commands, and a different number of them falls into each server frame. The body is shown on an even clock a little behind them.
-static struct { struct { int t; float v[4]; } h[16]; u32 n; float clock; } g_track[2];
+// A player moves by their own commands, and a different number of them falls into each server frame. The body is shown on an even clock, as far behind the server's as their latest command of the last two seconds.
+static struct { struct { int t; float v[4]; } h[16]; u32 n, m; int behind[40]; float clock; } g_track[2];
 static void Sample(int k) { auto& a = g_track[k]; u32 p = G(u32, ENT + k * ENTSZ + 0xfc); int t = G(int, p); float v[4] = { G(float, p + 0x14), G(float, p + 0x18), G(float, p + 0x1c), G(float, p + 0xc8) };
     if (a.n) { auto& l = a.h[(a.n - 1) & 15]; if (t == l.t) { memcpy(l.v, v, 16); return; } if (t < l.t || t - l.t > 500 || hypotf(v[0] - l.v[0], v[1] - l.v[1]) + fabsf(v[2] - l.v[2]) > 100) a.n = 0; }
     auto& s = a.h[a.n++ & 15]; s.t = t; memcpy(s.v, v, 16); }
 static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G(u32, e + 0x1c8)) a.n = 0;
     G(int, e + 0x14) = G(int, e + 0x38) = 1; // drawn between two snapshots like a soldier, not ahead along a guessed path
-    if (a.n < 2) return;
-    float want = a.h[(a.n - 1) & 15].t - 60.f; a.clock += 50; if (fabsf(want - a.clock) > 200) a.clock = want; else a.clock += (want - a.clock) * 0.08f;
+    if (a.n < 2) { a.m = 0; return; }
+    int now = G(int, 0x1c60534), low = a.behind[a.m++ % 40] = a.h[(a.n - 1) & 15].t - now; for (u32 i = 0; i < 40 && i < a.m; i++) if (a.behind[i] < low) low = a.behind[i];
+    float want = (float)(now + low); a.clock += 50; if (a.m == 1 || fabsf(want - a.clock) > 200) a.clock = want; else a.clock += (want - a.clock) * (want < a.clock ? 0.4f : 0.08f);
     u32 i = a.n - 1, first = a.n > 16 ? a.n - 16 : 0; while (i > first && a.h[i & 15].t > a.clock) i--;
     auto& x = a.h[i & 15]; auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 15]; float w = y.t > x.t ? (a.clock - x.t) / (y.t - x.t) : 0; w = w < 0 ? 0 : w > 1 ? 1 : w;
     for (int j = 0; j < 3; j++) G(float, e + 0x20 + j * 4) = x.v[j] + (y.v[j] - x.v[j]) * w;
@@ -428,8 +430,11 @@ extern "C" void SnapEntry(); // edi = client_t
 __asm__(".globl _SnapEntry\n_SnapEntry:\n pushal\n pushl %edi\n call _SnapHook\n addl $4,%esp\n popal\n ret\n");
 
 static bool g_foreign; // a save made without co-op is running, until the mission starts over
+// The game's own set-up of a player (4e8f40) first resets the AI's paths, which after a load are the ones from the save: player 2 is set up without that.
+extern "C" u32 __cdecl Connect2(int n);
+__asm__(".globl _Connect2\n_Connect2:\n pushl %ebx\n pushl %ebp\n movl 0xc(%esp),%ebp\n pushl %esi\n pushl %edi\n pushl $0x4e8f4d\n ret\n");
 static void __cdecl hConnect(int n) {
-    g_tank = 0; g_foreign = false; auto f = (u32(__cdecl*)(int))0x4e8f40; f(n); f(1); G(u16, ENT + ENTSZ + 0x118) = 0; /* scripts expect one entity of class "player" */ G(u32, SVCL(1) + 0x2440) = ENT + ENTSZ; g_joined = false; g_down[0] = g_down[1] = false; if (g_streaming) { g_streaming = false; g_restarts++; g_cap.clear(); } Log("both players connected, storage %x", G(u32, 0x1c60500));
+    g_tank = 0; g_foreign = false; auto f = (u32(__cdecl*)(int))0x4e8f40; f(n); Connect2(1); G(u16, ENT + ENTSZ + 0x118) = 0; /* scripts expect one entity of class "player" */ G(u32, SVCL(1) + 0x2440) = ENT + ENTSZ; g_joined = false; g_down[0] = g_down[1] = false; if (g_streaming) { g_streaming = false; g_restarts++; g_cap.clear(); } Log("both players connected, storage %x", G(u32, 0x1c60500));
 }
 static void __cdecl hSpawn(u32 ent) { auto f = (void(__cdecl*)(u32))0x4e9010; f(ent); G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; f(ENT + ENTSZ); G(u16, ENT + ENTSZ + 0x118) = 0; Log("both players spawned"); }
 static DWORD g_note; static void __cdecl hFrame(int a, int b) { // a loaded save brings back only player 1's data: player 2 is made again before the first frame
@@ -437,7 +442,7 @@ static DWORD g_note; static void __cdecl hFrame(int a, int b) { // a loaded save
     if (load && g_host && G(u8, e + 0xa4) && G(u16, e + 0x118)) { Log("a save without player 2"); g_note = GetTickCount(); g_foreign = true; Cmd((std::string("map ") + MapName()).c_str()); return; } // their place is taken by something else, and the world stands still until the mission starts over
     if (load) FindKept(); if (g_host && (load || !G(u32, e + 0xfc))) {
         u32 s = G(u32, e + 0x104); Log("save loaded: player 2 in use %d, sentient %x, linked %d", G(u8, e + 0xa4), s, G(u8, e + 0xa0)); if (s) G(u8, s + 0x3e) = 0;
-        ((u32(__cdecl*)(int))0x4e8f40)(1); G(u16, e + 0x118) = 0; G(u32, SVCL(1) + 0x2440) = e; G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; ((void(__cdecl*)(u32))0x4e9010)(e); G(u16, e + 0x118) = 0; g_joined = false; }
+        Connect2(1); G(u16, e + 0x118) = 0; G(u32, SVCL(1) + 0x2440) = e; G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; ((void(__cdecl*)(u32))0x4e9010)(e); G(u16, e + 0x118) = 0; g_joined = false; }
     ((void(__cdecl*)(int, int))0x4da970)(a, b); }
 __asm__(".globl _Two1\n_Two1:\n movl $2,0x1c6052c\n ret\n.globl _Two2\n_Two2:\n movl $2,0x1c6050c\n ret\n.globl _Two3\n_Two3:\n movl $2,0x82242c\n ret\n");
 extern "C" void Two1(); extern "C" void Two2(); extern "C" void Two3();
@@ -446,8 +451,31 @@ static void Imm(u32 a, u32 was, u32 to) { if (G(u32, a) != was) { Log("value at 
 
 // ---- guest: the playback's file reads
 static Bytes g_cur; static size_t g_at; static u32 g_played; static bool g_again; static std::string g_film; static DWORD g_filmOn; static bool g_drop;
+static const int SPARE = 5; static int g_spare[2] = { 9999, 9999 }; // the least time a frame lay ready before it was needed, this second and the one before
+static int g_owe; // how far the guest's clock has to go back
+static float Slow() { float s = G(float, 0x793a28); return s < 0 ? 0 : s < 1 ? s : 1; } // the slow motion of a failed mission
 static void Shift(int ms) { G(int, 0x82243c) += ms; G(int, 0x825a04) += ms; G(int, 0x6204ec) += ms; } // the guest's clock
-static void Clock() { int snap = G(int, 0x617f14), d = snap - G(int, 0x825a04); if (g_connState == 4 && G(u8, 0x617dbc) && snap > 0 && (d > 400 || d < -200)) { Log("the clock was %d ms off", d); Shift(d - 50); } } // another mission's time, or far behind
+static void Clock() { int snap = G(int, 0x617f14), d = snap - G(int, 0x825a04); if (g_connState == 4 && G(u8, 0x617dbc) && snap > 0 && (d > 400 || d < -200)) { Log("the clock was %d ms off", d); Shift(d - 50); g_owe = 0; if (G(int, 0xf708dc) >= G(int, 0x825a04)) G(int, 0xf708dc) = G(int, 0x825a04) - 1; } } // another mission's time, or far behind
+// ---- settings that the mission's scripts change and the picture depends on. The game keeps them to itself, so the guest is told of each change
+static const char* const kShared[] = { "ui_deadquote", "ui_victoryquote", "cg_drawHUD", "cg_hudCompassMaxRange", "cg_viewVehicleInfluence", "g_friendlyNameDist", "r_specularColorScale", "r_cosinePowerMapShift",
+    "r_lightTweakSunLight", "r_lightTweakDiffuseFraction", "r_outdoorFeather", "r_outdoorDownBias", "r_outdoorAwayBias", "r_glowRadius0", "r_glowRadius1", "r_glowSkyBleedIntensity0", "r_glowSkyBleedIntensity1",
+    "r_glowBloomIntensity0", "r_glowBloomIntensity1", "r_glowBloomCutoff", "r_glowBloomDesaturation", "r_glowKernalSpread" };
+static const int SHARED = sizeof kShared / sizeof *kShared; static std::string g_value[SHARED]; static bool g_hasValue[SHARED]; // host: what the guest was told last. Guest: its own values from before
+static std::string Value(u32 v) { char b[32]; int t = G(u8, v + 6); if (t == 7) return G(char*, v + 8) ? G(char*, v + 8) : ""; if (t == 1) snprintf(b, sizeof b, "%.9g", G(float, v + 8)); else snprintf(b, sizeof b, "%d", t ? G(int, v + 8) : G(u8, v + 8)); return b; }
+static void SetValue(const char* n, const char* to) { u32 v = Dvar(n);
+    if (!v) { ((u32(__cdecl*)(const char*, int, int, const char*, int, int))0x431d00)(n, 7, 0x4000, to, 0, 0); return; }
+    u32 f = 0x432c10; __asm__ volatile("pushl $2\n pushl %1\n call *%0\n addl $8,%%esp" : "+a"(f) : "d"(to), "S"(v) : "ecx", "memory", "cc"); }
+static void TakeValue(const Bytes& b) { // guest: in its place among the world frames, so it shows when the host saw it
+    if (b.empty() || b.back()) return; const char* n = (char*)&b[0]; size_t l = strlen(n) + 1; if (l >= b.size()) return;
+    for (int i = 0; i < SHARED; i++) if (!strcmp(n, kShared[i])) { if (u32 v = Dvar(n)) if (!g_hasValue[i]) { g_hasValue[i] = true; g_value[i] = Value(v); } SetValue(n, n + l); }
+}
+static void Values(bool link) { // link: a new one has begun
+    static DWORD at; if (g_host) { if (link) for (bool& h : g_hasValue) h = false; if (!NetUp() || (!link && GetTickCount() - at < 25)) return; at = GetTickCount();
+        for (int i = 0; i < SHARED; i++) if (u32 v = Dvar(kShared[i])) { std::string now = Value(v); if (g_hasValue[i] && g_value[i] == now) continue; g_hasValue[i] = true; g_value[i] = now;
+            Bytes b(kShared[i], kShared[i] + strlen(kShared[i]) + 1); b.insert(b.end(), now.c_str(), now.c_str() + now.size() + 1); NetSendReliable('V', b); }
+        return; }
+    if (!NetUp()) for (int i = 0; i < SHARED; i++) if (g_hasValue[i]) { g_hasValue[i] = false; SetValue(kShared[i], g_value[i].c_str()); }
+}
 bool CoopRead(void* p, int n, int h, int* got) {
     if (!g_guest || !h || h != g_demoFile) return false; if ((g_again || g_drop) && G(u8, 0x617dbc)) { *got = 0; return true; }
     Clock(); size_t& at = g_at; Bytes& cur = g_cur; static u32 waits, skipped, shown; int k = 0;
@@ -455,15 +483,15 @@ bool CoopRead(void* p, int n, int h, int* got) {
         if (at < cur.size()) { int c = (int)(cur.size() - at); if (c > n - k) c = n - k; memcpy((u8*)p + k, &cur[at], c); k += c; at += c; continue; }
         DWORD t0 = GetTickCount(); bool waited = false;
         for (;;) {
-            NetRec r; bool have = NetNextRec(r, skipped);
+            NetRec r; bool have = NetNextRec(r, skipped); if (have && r.type == 'V') { TakeValue(r.d); continue; }
             if (have && r.type == 'M') { g_film.assign((char*)r.d.data(), r.d.size()); g_again = true; Log("film %s", g_film.c_str()); *got = k; return true; }
             if (have && !g_played && r.type != 'H') continue; // what was left of the mission before the film
-            if (have && r.type == 'H' && g_played++) { cur.swap(r.d); at = 0; g_again = true; Log("the host's mission starts again"); *got = k; return true; } if (have) { if (r.type == 'S') shown++; cur.swap(r.d); at = 0; }
+            if (have && r.type == 'H' && g_played++) { cur.swap(r.d); at = 0; g_again = true; Log("the host's mission starts again"); *got = k; return true; } if (have) { if (r.type == 'S') { shown++; int early = waited ? -(int)(GetTickCount() - t0) : (int)(GetTickCount() - r.at); if (early < g_spare[0]) g_spare[0] = early; } cur.swap(r.d); at = 0; }
             if (have) break;
             if (!NetUp()) { *got = k; return true; }
             waited = true; if (GetTickCount() - t0 > 1000) { MSG m; PeekMessageA(&m, 0, 0, 0, PM_NOREMOVE); } Sleep(1); // a film or a long load on the host: the window stays alive
         }
-        waits += waited; if (waited && g_connState == 4) Shift(-15); // too close behind the host
+        waits += waited; if (waited && g_connState == 4) { g_owe += (int)((GetTickCount() - t0) * Slow()) + SPARE; if (g_owe > 60) g_owe = 60; g_spare[0] = g_spare[1] = SPARE; } // too close behind the host
         if (shown && shown % 100 == 0 && at == 0) Log("shown %u snapshots, %u skipped, waited for the host %u times", shown, skipped, waits);
     }
     *got = n; return true;
@@ -480,16 +508,19 @@ static void NoPause() { // a menu does not stop the other player's game: while l
 }
 static void CoopMenu();
 static void Links() { // each frame: a link that came or went
-    static bool was; bool up = NetUp(); if (was && !up && g_host) Alone(); if (NetTake()) { up = true;
+    static bool was; bool up = NetUp(), link = NetTake(); if (was && !up && g_host) Alone(); if (link) { up = true;
         if (g_host) { g_streaming = false; g_restarts++; g_cap.clear(); } // the mission so far is sent again from a new header
         else { g_cur.clear(); g_at = 0; g_played = 0; g_film.clear(); g_again = false; g_filmOn = 0; g_drop = g_demoPlaying; } }
-    was = up; if (!g_demoPlaying) g_drop = false;
+    Values(link); was = up; if (!g_demoPlaying) g_drop = false;
     if (g_note && g_connState == 4 && GetTickCount() - g_note > 15000) { g_note = 0; Say("That checkpoint was made without co-op, so the mission starts from its beginning."); }
 }
 void CoopFrame() {
     CoopMenu(); if (!g_host && !g_guest) return;
     Links(); NoPause();
-    if (g_guest) { Clock(); static int low = 99; static DWORD since; int q = NetRecs(); if (q < low) low = q; if (GetTickCount() - since > 3000) { if (low >= 2 && low < 99 && g_connState == 4) Shift(15); low = 99; since = GetTickCount(); } } // more waiting than needed: a little closer
+    if (g_guest) { Clock(); static DWORD last; DWORD t = GetTickCount(); int took = (int)((t - last) * Slow()) / 2; last = t; if (g_owe > 0 && took > 0) { int d = g_owe < took ? g_owe : took; Shift(-d); g_owe -= d; } static DWORD since; // paid back within what a frame lasts: a picture earlier than the one before it breaks the game's view
+        DWORD now = GetTickCount(); static int ahead; // frames that always come earlier than needed: closer to the host, a millisecond at a time
+        if (now - since > 1000) { since = now; int spare = g_spare[0] < g_spare[1] ? g_spare[0] : g_spare[1]; ahead = spare < 9999 && spare > SPARE ? spare - SPARE : 0; if (ahead) ahead = (ahead + 1) / 2; for (int& s : g_spare) if (s < 9999) s -= ahead; g_spare[1] = g_spare[0]; g_spare[0] = 9999; }
+        if (ahead > 0 && g_connState == 4) { ahead--; Shift(1); } }
     if (g_again && !G(u8, 0x617dbc)) { g_again = false;
         if (g_film.empty()) Cmd("demo coop"); else { Cmd(("cinematic " + g_film + " 0").c_str()); g_film.clear(); g_cur.clear(); g_at = 0; g_played = 0; g_filmOn = GetTickCount(); } }
     if (g_filmOn && GetTickCount() - g_filmOn > 2000 && g_connState != 1) { g_filmOn = 0; Log("film over"); Cmd("demo coop"); }
@@ -500,7 +531,7 @@ void CoopFrame() {
         else if (!g_recording) { g_cap.clear(); g_streaming = true; Cmd("record coop"); Log("streaming"); } }
     static DWORD t0 = GetTickCount(), tried;
     if (g_guest && NetUp() && !g_demoPlaying && !g_again && !g_filmOn && GetTickCount() - t0 > 2000 && (!tried || GetTickCount() - tried > 3000)) { // the host's mission, or the film before it, is here
-        NetRec r; u32 none = 0; char c; while ((c = NetHead()) && c != 'H' && c != 'M') NetNextRec(r, none);
+        NetRec r; u32 none = 0; char c; while ((c = NetHead()) && c != 'H' && c != 'M') if (NetNextRec(r, none) && r.type == 'V') TakeValue(r.d);
         if (c == 'M' && NetNextRec(r, none)) { g_film.assign((char*)r.d.data(), r.d.size()); g_again = true; }
         if (c == 'H') { tried = GetTickCount(); CreateDirectoryA("main/demos", 0); if (FILE* f = fopen("main/demos/coop.spd", "wb")) { fputc(0, f); fclose(f); } Cmd("demo coop"); } }
     if (g_guest && NetUp()) {
@@ -508,9 +539,12 @@ void CoopFrame() {
         while (sent != now) { sent++; u8* c = (u8*)0x621590 + (sent & 0x3f) * 0x30; NetSendInput(c); } }
 }
 static u32 g_isDemo = 1;
+extern "C" void DrawEntry(); // guest, eax = the picture's time: never a little earlier than the picture before, or the view's angles are no numbers any more. Much earlier is another mission
+__asm__(".globl _DrawEntry\n_DrawEntry:\n movl 0xf708dc, %edx\n subl %eax, %edx\n jle 1f\n cmpl $250, %edx\n ja 1f\n addl %edx, %eax\n1: movl $0x4b0040, %edx\n jmp *%edx\n");
 static void __cdecl hPredict() { // guest: the game's own movement prediction, which it leaves out while playing a recording
     u32 snap = G(u32, 0xf5bd28); if (g_guest && G(u8, 0x617dbc) && snap) G(u32, 0xf5bd08) = G(int, snap + 8 + 0x108) <= 1; // a downed player only follows the host
     ((void(__cdecl*)())0x4b9cf0)();
+    float* e = (float*)0xf7908c; if (g_guest && !(fabsf(e[0]) + fabsf(e[1]) + fabsf(e[2]) < 64)) e[0] = e[1] = e[2] = 0; // a small correction of the place fades out. A big one, as after a load, would put the eye outside the world meanwhile
 }
 static void WINAPI hExit(UINT c) { NetBye(); ExitProcess(c); }
 static void HookExit() { // the game's own way out tells the other player
@@ -524,14 +558,14 @@ static void Start(bool host, const char* join, bool menu) { // for the rest of t
     static u32 zero = 0; if (g_guest) Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     for (u32 c : { 0x44ab8c, 0x40fa2f, 0x40f8fe }) HookCall(c, (void*)hFullMenu);
     if (g_guest) for (u32 c : { 0x446f20, 0x446f60, 0x446fa0, 0x446fb0, 0x447190, 0x446a90 }) Poke(c, "\xc3", 1); // restart, load, next mission: only the host does these
-    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); Imm(0x4a6efb, 0x57f608, (u32)"scr_blu2"); }
+    if (g_guest) { HookCall(0x40f94c, (void*)DrawEntry); HookCall(0x40fe9b, (void*)DrawEntry); HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); Imm(0x4a6efb, 0x57f608, (u32)"scr_blu2"); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
-        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
+        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
         for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
         HookCall(0x4e40a9, (void*)KeepEntry); HookCall(0x4da55a, (void*)LoadEntry);
