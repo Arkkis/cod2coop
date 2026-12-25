@@ -259,7 +259,9 @@ static struct { struct { int t; float v[4]; } h[16]; u32 n; float clock; } g_tra
 static void Sample(int k) { auto& a = g_track[k]; u32 p = G(u32, ENT + k * ENTSZ + 0xfc); int t = G(int, p); float v[4] = { G(float, p + 0x14), G(float, p + 0x18), G(float, p + 0x1c), G(float, p + 0xc8) };
     if (a.n) { auto& l = a.h[(a.n - 1) & 15]; if (t == l.t) { memcpy(l.v, v, 16); return; } if (t < l.t || t - l.t > 500 || hypotf(v[0] - l.v[0], v[1] - l.v[1]) + fabsf(v[2] - l.v[2]) > 100) a.n = 0; }
     auto& s = a.h[a.n++ & 15]; s.t = t; memcpy(s.v, v, 16); }
-static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G(u32, e + 0x1c8)) a.n = 0; if (a.n < 2) return;
+static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G(u32, e + 0x1c8)) a.n = 0;
+    G(int, e + 0x14) = G(int, e + 0x38) = 1; // drawn between two snapshots like a soldier, not ahead along a guessed path
+    if (a.n < 2) return;
     float want = a.h[(a.n - 1) & 15].t - 60.f; a.clock += 50; if (fabsf(want - a.clock) > 200) a.clock = want; else a.clock += (want - a.clock) * 0.08f;
     u32 i = a.n - 1, first = a.n > 16 ? a.n - 16 : 0; while (i > first && a.h[i & 15].t > a.clock) i--;
     auto& x = a.h[i & 15]; auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 15]; float w = y.t > x.t ? (a.clock - x.t) / (y.t - x.t) : 0; w = w < 0 ? 0 : w > 1 ? 1 : w;
