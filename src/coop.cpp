@@ -130,7 +130,7 @@ static void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, flo
     g_down[n] = true; g_help[n] = 0; G(int, e + 0x13c) = 1; G(u32, e + 0x128) = (G(u32, e + 0x128) & ~0x20u) | 5; // no more damage, no target for the enemy
     Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
 }
-void CoopKill(int n) { u32 e = ENT + n * ENTSZ; G(int, e + 0x13c) = 0; hDie(e, e, e, 100, 0, 0, 0, 0); } // cmd.txt, for tests
+void CoopKill(int n) { if (n == 2) { if (g_tank) G(int, g_tank + 0x13c) -= 2500; return; } /* the guest's tank takes hits */ u32 e = ENT + n * ENTSZ; G(int, e + 0x13c) = 0; hDie(e, e, e, 100, 0, 0, 0, 0); } // cmd.txt, for tests
 void CoopWin(const char* next) { snprintf((char*)0x1c57d88, 64, "%s", next); G(int, 0x1c60fe4) = 1; G(int, 0x1c60fe8) = 0; G(int, 0x1c60fec) = 0; G(int, 0x1c60fe0) = 1; } // cmd.txt: as if the mission had been won
 static void Downed() { // each server frame
     static int last, hurt, was; int now = G(int, 0x1c60534), dt = now - last; if (dt < 0 || dt > 1000) dt = 0; last = now;

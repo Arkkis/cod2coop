@@ -16,7 +16,8 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
 
 - A downed player can be revived by the other. When both are down, the last checkpoint loads.
-- If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back.
+- If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
+  the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
 - A checkpoint made without co-op has no second player in it: the host's mission then starts from its beginning.
 - Both need the same version of the mod; the Co-op page says so if they differ.
 - To play alone again, restart the game.

@@ -6,6 +6,7 @@
 #include "net.h"
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -120,10 +121,15 @@ static bool g_fromMenu; static char g_to[128]; // what the player typed in the m
 static void Setting(const char* env, const char* key, char* out, int size) { const char* e = getenv(env); if (e) snprintf(out, size, "%s", e); else CoopIniString("coop", key, "", out, size); }
 static bool GuestSocket(u32 now) { // an address, or the host's invite code
     char to[128]; if (g_to[0]) snprintf(to, sizeof to, "%s", g_to); else Setting("COOP_JOIN", "join", to, sizeof to); for (int n = strlen(to); n && (u8)to[n - 1] <= 32;) to[--n] = 0; if (!to[0]) snprintf(to, sizeof to, "127.0.0.1"); CoopNetInit();
-    CoopInvite code; char plain[16]; bool got = CoopInviteDecode(to, &code);
-    if (!got && CoopShortRead(to, plain, sizeof plain)) { NatLookupStart(plain); int r; while ((r = NatLookupPoll(&code)) == 2 && !g_bye) CoopSleepMs(20); got = r == 1; if (!got) { Status(r ? "No answer from the code server. Trying again." : "No game has that code. Check it, or ask for a new one."); return false; } }
+    static CoopInvite last; static std::string lastOf; CoopInvite code; char plain[16]; bool got = CoopInviteDecode(to, &code);
+    if (!got && CoopShortRead(to, plain, sizeof plain)) { NatLookupStart(plain); int r; while ((r = NatLookupPoll(&code)) == 2 && !g_bye) CoopSleepMs(20); got = r == 1; if (got) { last = code; lastOf = plain; } else if (lastOf == plain) { code = last; got = true; } /* the code server forgot it: the host may still be where it was */ if (!got) { Status(r ? "No answer from the code server. Trying again." : "No game has that code. Check it, or ask for a new one."); return false; } }
     if (got) { char key[64], addr[COOP_HOST_NAME]; CoopInviteKey(code.secret, key, sizeof key); g_tag = CoopInviteTag(key); CoopFormatIPv4(code.ip, addr, sizeof addr); snprintf(addr + strlen(addr), sizeof addr - strlen(addr), ":%u", code.port); if (ResolvePeer(addr) != 1 || !Join(now)) { Status("The connection could not be opened. Trying again."); return false; } NatJoinStart(code, now); return true; }
     int r = ResolvePeer(to); while (r == 2) { CoopSleepMs(20); r = ResolvePoll(); } if (r == 1 && Join(now)) return true; Status("That address was not found. Check it."); return false;
+}
+static void KeepSecret() { // the host's invite key stays the same from one start to the next, so a friend's game finds a restarted host. Deleting the file makes a new one
+    if (getenv("COOP_INVITESECRET")) return; char hex[16] = ""; if (FILE* f = fopen("coop-host.key", "r")) { if (fscanf(f, "%12[0-9a-f]", hex) != 1) hex[0] = 0; fclose(f); }
+    if (strlen(hex) != 12) { u8 r[6]; if (!CoopRandom(r, 6)) return; for (int i = 0; i < 6; i++) sprintf(hex + i * 2, "%02x", r[i]); if (FILE* f = fopen("coop-host.key", "w")) { fputs(hex, f); fclose(f); } }
+    _putenv((std::string("COOP_INVITESECRET=") + hex).c_str());
 }
 static void NewId() { u32 was = g_myId; while (!g_myId || g_myId == was) CoopRandom(&g_myId, 4); }
 static void Run() {
@@ -137,7 +143,7 @@ static void Run() {
         if (!g_linked && !g_isHost && open && (int)(now - tryAt) > 30000) { NatStop(); CloseSocket(); open = false; } // nobody answers: look the code up again
         if (!open) { if ((int)(now - tryAt) < 0) continue; open = g_isHost ? OpenSocket(true) : GuestSocket(now); now = tryAt = NowMs(); lastHello = 0;
             if (!open) { tryAt = now + 5000; if (g_isHost) Status("The game's network port is in use. Close the other game."); continue; }
-            Status(wait); if (online) { CoopUpnpStart(COOP_PORT); NatHostStart(now); } }
+            Status(wait); if (online) { KeepSecret(); CoopUpnpStart(COOP_PORT); NatHostStart(now); } }
         if (online && !g_linked) g_tag = NatInviteKey()[0] ? CoopInviteTag(NatInviteKey()) : 0;
         while ((n = NextPacket(b, sizeof b, from)) >= 0) {
             Head h; if (n < (int)sizeof h) continue; memcpy(&h, b, sizeof h); if (h.magic != MAGIC) continue;
