@@ -290,6 +290,7 @@ void CoopInit() {
     char ini[MAX_PATH], rb[16]; GetModuleFileNameA(0, ini, MAX_PATH); strcpy(strrchr(ini, '\\') + 1, "d3d9.ini"); GetPrivateProfileStringA("coop", "role", "", rb, sizeof rb, ini);
     const char* r = getenv("COOP_ROLE"); if (!r) r = rb; g_host = !strcmp(r, "host"); g_guest = !strcmp(r, "guest"); if (!g_host && !g_guest) return;
     u32 a = 0x4acfb0; Poke(0x4acfb4, (void*)a, 4); // a player entity is drawn like any model
+    static u32 zero = 0; if (g_guest) Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
