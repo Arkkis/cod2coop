@@ -239,6 +239,11 @@ static void __cdecl hDamage(u32 ref) { // the script hurts the player its last t
 static void __cdecl hGoal(u32 ref) { // an enemy sent after the player goes for the nearer one
     oGoal(ref); if (ref >> 16 || !Second()) return; u32 e = ENT + ref * ENTSZ, act = G(u32, e + 0x100), s = G(u32, e + 0x104), s0 = G(u32, ENT + 0x104);
     if (act && s && s0 && G(u32, act + 0x77c) == ENT && G(int, s + 4) != G(int, s0 + 4) && Apart((float*)(e + 0xdc), (float*)(E1 + 0xdc)) < Apart((float*)(e + 0xdc), (float*)(ENT + 0xdc))) G(u32, act + 0x77c) = E1; }
+// 32 dropped weapons at most: the game takes away the one furthest from player 1, which could be the very one a player is picking up (freed twice, player 1's script object goes with it)
+static u32 g_taking; static int __cdecl TakeWeapon(u32 item, u32 who, u32 event, u32 touch) { g_taking = item; int r = ((int(__cdecl*)(u32, u32, u32, u32))0x521170)(item, who, event, touch); g_taking = 0; return r; }
+static int __cdecl WeaponSlot() { int out = 0; float most = -1; u32* list = (u32*)0x1c60f60;
+    for (int i = 0; i < 32; i++) { if (!list[i]) return i; if (list[i] == g_taking) continue; float* at = (float*)(list[i] + 0xdc); float d = Apart(at, (float*)(ENT + 0xdc)); if (Second()) d = std::min(d, Apart(at, (float*)(E1 + 0xdc))); if (d > most) { most = d; out = i; } }
+    ((void(__cdecl*)(u32))0x4d7c30)(list[out]); list[out] = 0; return out; }
 static void __cdecl hShock(u32 ref) { if (!ref && Second() && Apart((float*)(ENT + 0xdc), (float*)(E1 + 0xdc)) < 600.f * 600.f) First(oShock, 1); oShock(ref); } // a blast stuns both when they are close
 static Method oUseBy; static void __cdecl hUseBy(u32 ref) { // the script takes the player off a gun, or puts them on its replacement: that is the one of the two who used it
     static int rode = -1000; int now = G(int, 0x1c60534); u32 arg = G(u32, 0xa01890), was = G(u32, arg);
@@ -613,7 +618,7 @@ static void Start(bool host, const char* join, bool menu) { // for the rest of t
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDamaged = (Damage)Hook(0x528050, (void*)hDamaged, 9, "\x83\xec\x20\x53\x55\x8b\x6c\x24\x2c"); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
-        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x534d8f, (void*)AimEntry); for (u32 a : { 0x534af8, 0x534b55, 0x534b9f, 0x534bd1, 0x534be4, 0x534bf7, 0x534c32, 0x534c53, 0x534c71 }) HookCall(a, (void*)AimSet); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
+        HookCall(0x521e34, (void*)WeaponSlot); HookCall(0x521c2a, (void*)TakeWeapon); HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x534d8f, (void*)AimEntry); for (u32 a : { 0x534af8, 0x534b55, 0x534b9f, 0x534bd1, 0x534be4, 0x534bf7, 0x534c32, 0x534c53, 0x534c71 }) HookCall(a, (void*)AimSet); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
         for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
         HookCall(0x4e40a9, (void*)KeepEntry); HookCall(0x4da55a, (void*)LoadEntry); HookCall(0x518f68, (void*)CoverEntry); HookCall(0x512f21, (void*)SeatEntry); HookCall(0x505f2b, (void*)ChainEntry);
