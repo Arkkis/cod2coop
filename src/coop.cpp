@@ -201,6 +201,11 @@ void CoopFrame() {
         static u32 sent; u32 now = G(u32, 0x622190); if (now - sent > 32) sent = now;
         while (sent != now) { sent++; u8* c = (u8*)0x621590 + (sent & 0x3f) * 0x30; NetSendInput(c); } }
 }
+static u32 g_isDemo = 1;
+static void __cdecl hPredict() { // guest: the game's own movement prediction, which it leaves out while playing a recording
+    u32 snap = G(u32, 0xf5bd28); if (g_guest && G(u8, 0x617dbc) && snap) G(u32, 0xf5bd08) = G(int, snap + 8 + 0x108) <= 1; // a downed player only follows the host
+    ((void(__cdecl*)())0x4b9cf0)();
+}
 static void WINAPI hExit(UINT c) { NetBye(); ExitProcess(c); }
 static void HookExit() { // the game's own way out tells the other player
     u8* m = (u8*)GetModuleHandleA(0); auto nt = (IMAGE_NT_HEADERS*)(m + ((IMAGE_DOS_HEADER*)m)->e_lfanew); u32 real = (u32)GetProcAddress(GetModuleHandleA("kernel32.dll"), "ExitProcess"), to = (u32)hExit;
@@ -211,6 +216,7 @@ void CoopInit() {
     char ini[MAX_PATH], rb[16]; GetModuleFileNameA(0, ini, MAX_PATH); strcpy(strrchr(ini, '\\') + 1, "d3d9.ini"); GetPrivateProfileStringA("coop", "role", "", rb, sizeof rb, ini);
     const char* r = getenv("COOP_ROLE"); if (!r) r = rb; g_host = !strcmp(r, "host"); g_guest = !strcmp(r, "guest"); if (!g_host && !g_guest) return;
     u32 a = 0x4acfb0; Poke(0x4acfb4, (void*)a, 4); // a player entity is drawn like any model
+    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a3, 0xf5bd08, (u32)&g_isDemo); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
