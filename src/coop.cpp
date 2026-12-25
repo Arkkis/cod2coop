@@ -178,11 +178,15 @@ static void Knob(u32 tree, int anim, int root, float time, float rate, int resta
 static void Blend(u32 tree, int anim, float weight, float time) { // this animation as well, by weight
     u32 v[6] = { (u32)anim, 0, 0, 0x3f800000, 0, 0 }; memcpy(&v[1], &weight, 4); memcpy(&v[2], &time, 4); u32 c = 0, a;
     __asm__ volatile("pushl 20(%2)\n pushl 16(%2)\n pushl 12(%2)\n pushl 8(%2)\n pushl 4(%2)\n pushl (%2)\n movl $0x4795e0,%%eax\n call *%%eax\n addl $24,%%esp" : "=a"(a), "+c"(c) : "D"(v), "S"(tree) : "edx", "memory", "cc"); }
-enum { STAND, AIM, WALK, RUN, RUNB, RUNL, RUNR, RUNSHOOT, SHOOT, AUTO, RELOAD, THROW, MELEE, CROUCH, CRUN, CRUNB, CRUNL, CRUNR, CSHOOT, CAUTO, CRELOAD, CTHROW, PRONE, CRAWL, PSHOOT, PAUTO, PRELOAD, DOWN, UIDLE, UWALK, URUN, UCROUCH, NPOSE };
+static void Advance(u32 tree, float time) { // the game only does this for its soldiers; without it the guest sees each pose start over with every frame
+    u32 v; memcpy(&v, &time, 4); __asm__ volatile("pushl %1\n movl $0x4781c0,%%eax\n call *%%eax\n addl $4,%%esp" : : "D"(&tree), "r"(v) : "eax", "ecx", "edx", "memory", "cc"); }
+enum { STAND, AIM, WALK, RUN, RUNB, RUNL, RUNR, RUNSHOOT, SHOOT, AUTO, RELOAD, THROW, MELEE, CROUCH, CRUN, CRUNB, CRUNL, CRUNR, CSHOOT, CAUTO, CRELOAD, CTHROW, PRONE, CRAWL, PSHOOT, PAUTO, PRELOAD, DOWN, UIDLE, UWALK, URUN, UCROUCH, GAIM, GSHOOT, GRELOAD, GRUN, GMELEE, GCROUCH, GCSHOOT, GCRELOAD, GCRUN, NPOSE };
 static const char* const kPose[NPOSE] = { "stand_alert_1", "stand_aim_straight", "stand_walk_combat_loop_01", "combatrun_forward_1", "combatrun_back", "combatrun_left", "combatrun_right", "stand_shoot_run_forward", "stand_shoot_straight", "stand_shoot_auto_straight",
     "reload_stand_rifle", "stand_grenade_throw", "melee_right2right_1", "crouch_aim_straight", "crouchrun_loop_forward_2", "crouchrun_loop_back", "crouchrun_loop_left", "crouchrun_loop_right", "crouch_shoot_straight", "crouch_shoot_auto_straight",
     "reload_crouch_rifle", "crouch_grenade_throw", "prone_aim_idle", "prone_crawl", "prone_shoot_straight", "prone_shoot_auto_straight", "reload_prone_rifle", "wounded_crawlidle",
-    "standunarmed_idle_loop", "unarmed_walk_russian", "unarmed_run_russian", "unarmed_crouch_idle1" }; // U: with empty hands
+    "standunarmed_idle_loop", "unarmed_walk_russian", "unarmed_run_russian", "unarmed_crouch_idle1",
+    "pistol_standaim_idle", "pistol_standshoot_straight", "pistol_stand_reload", "combat_run_fast_pistol", "melee_pistol", "pistol_crouchaim_idle", "pistol_crouchshoot_straight", "pistol_crouch_reload", "pistol_crouchrun_loop_forward_1" }; // U: with empty hands, G: with a pistol
+static float g_turn[2]; // the body runs where it goes when a pose only runs forward
 static u32 g_set; static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE], g_body; // numbers in the set; the same pose aiming up and down; the node above all of them
 static int Find(const char* s) { int n = G(int, g_set + 4); for (int i = 0; i < n; i++) { const char* a = AnimName(g_set, i); if (a && !_stricmp(a, s)) return i; } return -1; }
 static bool FindPoses(u32 set) {
@@ -195,7 +199,7 @@ static bool FindPoses(u32 set) {
     for (int k = g_pose[STAND]; k; k = G(u16, set + 0xe + k * 8)) g_body = k; return true;
 }
 static void Animate() { // each server frame
-    static struct { u32 tree; int pose, state, shot, begin, last; float rate, pitch; } s[2]; int now = G(int, 0x1c60534);
+    static struct { u32 tree; int pose, state, shot, begin, last, held; float rate, pitch, v; } s[2]; int now = G(int, 0x1c60534);
     for (int n = 0; n < 2; n++) { u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc), t = G(u32, e + 0x1f4); if (!p || !G(u8, e + 0x114)) continue; auto& a = s[n]; G(float, e + 0x44) = 0; // the body only turns; the pose looks up and down
         if (!t) { for (int i = 2; i < G(int, 0x1c6050c) && !t; i++) { u32 k = ENT + i * ENTSZ; if (G(u8, k + 0xa4) && G(u8, k) == 9 && (t = TreeOf(k))) { u32 set = G(u32, t); if (FindPoses(set)) GiveTree(e, set); } } if (!(t = G(u32, e + 0x1f4))) continue; }
         if (!FindPoses(G(u32, t))) continue;
@@ -211,12 +215,21 @@ static void Animate() { // each server frame
         else if (melee) q = MELEE; else if (grenade) q = THROW;
         else if (move) { q = side ? l > 0 ? RUNL : RUNR : f < 0 ? RUNB : shoot ? RUNSHOOT : v < 100 ? WALK : RUN; rate = v / (q == WALK ? 60 : 180); }
         else q = reload ? RELOAD : autof ? AUTO : shoot ? SHOOT : G(float, p + 0xb8) > 0.3f || now - a.shot < 3000 ? AIM : STAND;
-        if (!G(int, p + 0xb0)) { int u = q == STAND || q == AIM ? UIDLE : q >= WALK && q <= RUNSHOOT ? v < 100 ? UWALK : URUN : q == CROUCH ? UCROUCH : q; if (g_pose[u] >= 0) { q = u; if (u == UWALK || u == URUN) rate = v / (u == UWALK ? 60 : 180); } }
+        int w = G(int, p + 0xb0); u32 def = w ? G(u32, 0x1c64548 + w * 4) : 0; float to = 0;
+        if (def && G(int, def + 0x7c) == 4) { int u = q; bool back = f < 0 && !side; // a pistol
+            switch (q) { case STAND: case AIM: u = GAIM; break; case SHOOT: case AUTO: u = GSHOOT; break; case RELOAD: u = GRELOAD; break; case MELEE: u = GMELEE; break; case CROUCH: u = GCROUCH; break; case CSHOOT: case CAUTO: u = GCSHOOT; break; case CRELOAD: u = GCRELOAD; break;
+                case RUN: case RUNL: case RUNR: case RUNSHOOT: if (!back) u = GRUN; break; case CRUN: case CRUNL: case CRUNR: u = GCRUN; break; }
+            if (g_pose[u] >= 0) { q = u; if (q == GRUN) rate = v / 200; if (q == GRUN || q == GCRUN) to = atan2f(l, f) * 57.29578f; } }
+        if (!w) { int u = q == STAND || q == AIM ? UIDLE : q >= WALK && q <= RUNSHOOT ? v < 100 ? UWALK : URUN : q == CROUCH ? UCROUCH : q; if (g_pose[u] >= 0) { q = u; if (u == UWALK || u == URUN) { rate = v / (u == UWALK ? 60 : 180); to = atan2f(l, f) * 57.29578f; } } }
+        g_turn[n] = remainderf(g_turn[n] + remainderf(to - g_turn[n], 360) * 0.35f, 360);
         if (g_pose[q] < 0) q = prone ? PRONE : crouch && g_pose[CROUCH] >= 0 ? CROUCH : STAND;
-        rate = rate < 0.5f ? 0.5f : rate > 1.6f ? 1.6f : rate; bool fresh = q != a.pose || (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT));
+        // someone who starts or stops running is at walking speed for a moment: no walking pose for that
+        if ((q == WALK || q == UWALK) && a.pose >= 0 && a.pose != q && fabsf(v - a.v) > 8 && a.held < 5) { a.held++; q = a.pose; rate = a.rate; } else a.held = 0;
+        a.v = v; rate = rate < 0.5f ? 0.5f : rate > 1.6f ? 1.6f : rate; bool fresh = q != a.pose || (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT || q == GSHOOT || q == GCSHOOT));
         if (fresh || fabsf(rate - a.rate) > 0.15f) { Knob(t, g_pose[q], g_body, fired ? 0.05f : 0.2f, rate, fresh && fired); Blend(t, g_body, 1, 0); a.pose = q; a.rate = rate; a.pitch = 1000; }
         if (g_up[q] >= 0 && g_low[q] >= 0 && fabsf(pitch - a.pitch) > 2) { float w = pitch / 45; w = w < -1 ? -1 : w > 1 ? 1 : w; a.pitch = pitch; // looking down is positive
             Blend(t, g_up[q], w < 0 ? -w : 0, 0.1f); Blend(t, g_low[q], w > 0 ? w : 0, 0.1f); Blend(t, g_pose[q], 1 - fabsf(w) + 0.01f, 0.1f); }
+        Advance(t, 0.05f);
     }
 }
 static const char* Str(u32 id) { return id ? (const char*)(G(u32, 0x8aed00) + id * 8 + 4) : ""; }
@@ -249,7 +262,7 @@ static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G
     u32 i = a.n - 1, first = a.n > 16 ? a.n - 16 : 0; while (i > first && a.h[i & 15].t > a.clock) i--;
     auto& x = a.h[i & 15]; auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 15]; float w = y.t > x.t ? (a.clock - x.t) / (y.t - x.t) : 0; w = w < 0 ? 0 : w > 1 ? 1 : w;
     for (int j = 0; j < 3; j++) G(float, e + 0x20 + j * 4) = x.v[j] + (y.v[j] - x.v[j]) * w;
-    G(float, e + 0x48) = x.v[3] + remainderf(y.v[3] - x.v[3], 360) * w;
+    G(float, e + 0x48) = x.v[3] + remainderf(y.v[3] - x.v[3], 360) * w + g_turn[k];
 }
 static void GuestInputs() { // each server frame, before the snapshots
     if (!g_joined) return;
