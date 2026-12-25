@@ -37,6 +37,7 @@ void NetSendReliable(char type, const Bytes& d) {
 void NetSendFrame(Frame& f) { std::lock_guard<std::mutex> l(g_mx); std::swap(g_next, f); g_haveNext = true; g_nextNeed = g_relMsgs; }
 void NetSendInput(const u8* c) { std::lock_guard<std::mutex> l(g_mx); g_mine.push_back({ ++g_mineN, Bytes(c, c + 48) }); if (g_mine.size() > 16) g_mine.pop_front(); }
 bool NetNextInput(u8* c) { std::lock_guard<std::mutex> l(g_mx); if (g_inputs.empty()) return false; memcpy(c, g_inputs.front().data(), 48); g_inputs.pop_front(); return true; }
+int NetRecs() { std::lock_guard<std::mutex> l(g_mx); int s = 0; for (auto& x : g_recs) s += x.type == 'S'; return s; }
 bool NetNextRec(NetRec& r, u32& skipped) {
     std::lock_guard<std::mutex> l(g_mx); int s = 0; for (auto& x : g_recs) s += x.type == 'S';
     while (!g_recs.empty()) { NetRec x = std::move(g_recs.front()); g_recs.pop_front(); if (x.type == 'S' && s-- > 3) { skipped++; continue; } r = std::move(x); return true; }

@@ -31,7 +31,7 @@ bool CoopWrite(const void* p, int n, int h) { // true: taken, nothing goes to di
     return true;
 }
 static bool g_streaming, g_joined;
-static void CopyModel(u32 to, u32 from) { G(u8, to + 0x114) = G(u8, from + 0x114); G(u8, to + 0x115) = G(u8, from + 0x115); memcpy((void*)(to + 0x1d4), (void*)(from + 0x1d4), 0x16); CallA(0x4d6110, to); }
+static void CopyModel(u32 to, u32 from) { G(u8, to + 0x114) = G(u8, from + 0x114); G(u8, to + 0x115) = G(u8, from + 0x115); memcpy((void*)(to + 0x1d4), (void*)(from + 0x1d4), 0x16); for (int i = 0; i < 7; i++) if (u32 s = G(u16, to + 0x1dc + i * 2)) G(u16, G(u32, 0x8aed00) + s * 8 + 2)++; CallA(0x4d6110, to); }
 // ---- where the guest stands: beside the host's player, on the same truck or boat when the mission has put the host on one
 static const u32 E0 = ENT, E1 = ENT + ENTSZ, SOLID = 0x810011;
 struct Tr { float frac; u8 rest[0x7c]; bool in() const { return rest[0x1e] || rest[0x1f]; } }; // starts inside something
@@ -119,9 +119,12 @@ __asm__(".globl _SelectEntry\n_SelectEntry:\n cmpl $1,%esi\n je 1f\n jmp *_oSele
 static const char* const kBoth[] = { "giveweapon", "takeweapon", "takeallweapons", "switchtoweapon", "switchtooffhand", "givestartammo", "givemaxammo", "setplayerangles", "setviewmodel", "allowstand", "allowcrouch", "allowprone",
     "allowleanleft", "allowleanright", "freezecontrols", "setautopickup", "setweaponslotweapon", "setweaponslotammo", "setweaponslotclipammo", "setweaponclipammo", "enablehealthshield", "setorigin" };
 static const int NBOTH = sizeof kBoth / sizeof *kBoth; typedef void(__cdecl* Method)(u32); static Method g_method[NBOTH];
+static void KeepArgs(bool on) { static u8 was = G(u8, 0x468f60); u8 b = on ? 0xc3 : was; if (G(u8, 0x468f60) != b) Poke(0x468f60, &b, 1); } // a method that returns something throws its arguments away: not before the second player has had them
 template <int I> static void __cdecl Both(u32 ref) {
-    g_method[I](ref); if (ref || !g_joined) return; // entity 0 = player 1
-    if (I == NBOTH - 1) g_place = true; else g_method[I](1); } // moved by the script: the guest is put beside the host
+    if (!ref && g_joined) { // entity 0 = player 1
+        if (I == NBOTH - 1) g_place = true; // moved by the script: the guest is put beside the host
+        else { u32 top = G(u32, 0xa01890), out = G(u32, 0xa01898); KeepArgs(true); g_method[I](1); KeepArgs(false); G(u32, 0xa01890) = top; G(u32, 0xa01898) = out; } } // the guest first; its result is dropped
+    g_method[I](ref); }
 template <int I> static void HookBoth() {
     if constexpr (I < NBOTH) { int k = 0; while (k < 52 && strcmp(G(char*, 0x570908 + k * 12), kBoth[I])) k++;
         if (k == 52) Log("no script method %s", kBoth[I]); else { u32 to = (u32)Both<I>; g_method[I] = G(Method, 0x57090c + k * 12); Poke(0x57090c + k * 12, &to, 4); }
@@ -175,27 +178,29 @@ static void Knob(u32 tree, int anim, int root, float time, float rate, int resta
 static void Blend(u32 tree, int anim, float weight, float time) { // this animation as well, by weight
     u32 v[6] = { (u32)anim, 0, 0, 0x3f800000, 0, 0 }; memcpy(&v[1], &weight, 4); memcpy(&v[2], &time, 4); u32 c = 0, a;
     __asm__ volatile("pushl 20(%2)\n pushl 16(%2)\n pushl 12(%2)\n pushl 8(%2)\n pushl 4(%2)\n pushl (%2)\n movl $0x4795e0,%%eax\n call *%%eax\n addl $24,%%esp" : "=a"(a), "+c"(c) : "D"(v), "S"(tree) : "edx", "memory", "cc"); }
-enum { STAND, AIM, WALK, RUN, RUNB, RUNL, RUNR, RUNSHOOT, SHOOT, AUTO, RELOAD, THROW, MELEE, CROUCH, CRUN, CRUNB, CRUNL, CRUNR, CSHOOT, CAUTO, CRELOAD, CTHROW, PRONE, CRAWL, PSHOOT, PAUTO, PRELOAD, DOWN, NPOSE };
+enum { STAND, AIM, WALK, RUN, RUNB, RUNL, RUNR, RUNSHOOT, SHOOT, AUTO, RELOAD, THROW, MELEE, CROUCH, CRUN, CRUNB, CRUNL, CRUNR, CSHOOT, CAUTO, CRELOAD, CTHROW, PRONE, CRAWL, PSHOOT, PAUTO, PRELOAD, DOWN, UIDLE, UWALK, URUN, UCROUCH, NPOSE };
 static const char* const kPose[NPOSE] = { "stand_alert_1", "stand_aim_straight", "stand_walk_combat_loop_01", "combatrun_forward_1", "combatrun_back", "combatrun_left", "combatrun_right", "stand_shoot_run_forward", "stand_shoot_straight", "stand_shoot_auto_straight",
     "reload_stand_rifle", "stand_grenade_throw", "melee_right2right_1", "crouch_aim_straight", "crouchrun_loop_forward_2", "crouchrun_loop_back", "crouchrun_loop_left", "crouchrun_loop_right", "crouch_shoot_straight", "crouch_shoot_auto_straight",
-    "reload_crouch_rifle", "crouch_grenade_throw", "prone_aim_idle", "prone_crawl", "prone_shoot_straight", "prone_shoot_auto_straight", "reload_prone_rifle", "wounded_crawlidle" };
+    "reload_crouch_rifle", "crouch_grenade_throw", "prone_aim_idle", "prone_crawl", "prone_shoot_straight", "prone_shoot_auto_straight", "reload_prone_rifle", "wounded_crawlidle",
+    "standunarmed_idle_loop", "unarmed_walk_russian", "unarmed_run_russian", "unarmed_crouch_idle1" }; // U: with empty hands
 static u32 g_set; static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE], g_body; // numbers in the set; the same pose aiming up and down; the node above all of them
 static int Find(const char* s) { int n = G(int, g_set + 4); for (int i = 0; i < n; i++) { const char* a = AnimName(g_set, i); if (a && !_stricmp(a, s)) return i; } return -1; }
 static bool FindPoses(u32 set) {
     if (set == g_set) return g_body > 0; g_set = set; g_body = 0;
     for (int i = 0; i < NPOSE; i++) { g_pose[i] = Find(kPose[i]); g_up[i] = g_low[i] = -1; char b[64]; snprintf(b, sizeof b, "%s", kPose[i]); char* s = strstr(b, "_straight"); if (g_pose[i] < 0) Log("no animation %s", kPose[i]);
         if (s && i != PSHOOT && i != PAUTO) { strcpy(s, "_up"); g_up[i] = Find(b); strcpy(s, "_down"); g_low[i] = Find(b); } }
+    if (g_pose[UIDLE] < 0) g_pose[UIDLE] = Find("moscow_guy1_coldidle");
     if (g_pose[STAND] < 0 || g_pose[PRONE] < 0) return false;
     if (g_pose[DOWN] < 0) g_pose[DOWN] = g_pose[PRONE];
     for (int k = g_pose[STAND]; k; k = G(u16, set + 0xe + k * 8)) g_body = k; return true;
 }
 static void Animate() { // each server frame
     static struct { u32 tree; int pose, state, shot, begin, last; float rate, pitch; } s[2]; int now = G(int, 0x1c60534);
-    for (int n = 0; n < 2; n++) { u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc), t = G(u32, e + 0x1f4); if (!p || !G(u8, e + 0x114)) continue; auto& a = s[n];
+    for (int n = 0; n < 2; n++) { u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc), t = G(u32, e + 0x1f4); if (!p || !G(u8, e + 0x114)) continue; auto& a = s[n]; G(float, e + 0x44) = 0; // the body only turns; the pose looks up and down
         if (!t) { for (int i = 2; i < G(int, 0x1c6050c) && !t; i++) { u32 k = ENT + i * ENTSZ; if (G(u8, k + 0xa4) && G(u8, k) == 9 && (t = TreeOf(k))) { u32 set = G(u32, t); if (FindPoses(set)) GiveTree(e, set); } } if (!(t = G(u32, e + 0x1f4))) continue; }
         if (!FindPoses(G(u32, t))) continue;
         if (t != a.tree || now < a.last) { a.tree = t; a.pose = -1; a.shot = -10000; }
-        a.last = now; int st = G(int, p + 0xb4), fl = G(int, p + 0xc), b = G(int, p + 0x85c8); float yaw = G(float, p + 0xc8) * 0.0174533f, pitch = G(float, p + 0xc4), vx = G(float, p + 0x20), vy = G(float, p + 0x24);
+        a.last = now; int st = G(int, p + 0xb4), fl = G(int, p + 0xc); float yaw = G(float, p + 0xc8) * 0.0174533f, pitch = G(float, p + 0xc4), vx = G(float, p + 0x20), vy = G(float, p + 0x24);
         float f = vx * cosf(yaw) + vy * sinf(yaw), l = vy * cosf(yaw) - vx * sinf(yaw), v = hypotf(vx, vy); if (pitch > 180) pitch -= 360;
         bool prone = fl & 1, crouch = fl & 2, move = v > 12, side = fabsf(l) > fabsf(f) * 1.5f;
         bool fired = st == 3 && a.state != 3; if (st == 3) a.shot = now; if (fired) a.begin = now; bool shoot = now - a.shot < 300, autof = st == 3 && now - a.begin > 250;
@@ -206,6 +211,7 @@ static void Animate() { // each server frame
         else if (melee) q = MELEE; else if (grenade) q = THROW;
         else if (move) { q = side ? l > 0 ? RUNL : RUNR : f < 0 ? RUNB : shoot ? RUNSHOOT : v < 100 ? WALK : RUN; rate = v / (q == WALK ? 60 : 180); }
         else q = reload ? RELOAD : autof ? AUTO : shoot ? SHOOT : G(float, p + 0xb8) > 0.3f || now - a.shot < 3000 ? AIM : STAND;
+        if (!G(int, p + 0xb0)) { int u = q == STAND || q == AIM ? UIDLE : q >= WALK && q <= RUNSHOOT ? v < 100 ? UWALK : URUN : q == CROUCH ? UCROUCH : q; if (g_pose[u] >= 0) { q = u; if (u == UWALK || u == URUN) rate = v / (u == UWALK ? 60 : 180); } }
         if (g_pose[q] < 0) q = prone ? PRONE : crouch && g_pose[CROUCH] >= 0 ? CROUCH : STAND;
         rate = rate < 0.5f ? 0.5f : rate > 1.6f ? 1.6f : rate; bool fresh = q != a.pose || (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT));
         if (fresh || fabsf(rate - a.rate) > 0.15f) { Knob(t, g_pose[q], g_body, fired ? 0.05f : 0.2f, rate, fresh && fired); Blend(t, g_body, 1, 0); a.pose = q; a.rate = rate; a.pitch = 1000; }
@@ -213,9 +219,44 @@ static void Animate() { // each server frame
             Blend(t, g_up[q], w < 0 ? -w : 0, 0.1f); Blend(t, g_low[q], w > 0 ? w : 0, 0.1f); Blend(t, g_pose[q], 1 - fabsf(w) + 0.01f, 0.1f); }
     }
 }
+static const char* Str(u32 id) { return id ? (const char*)(G(u32, 0x8aed00) + id * 8 + 4) : ""; }
+static void Hands(int n) { // the body holds the weapon the player holds
+    u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc); if (!p || !G(u8, e + 0x114)) return; int w = G(int, p + 0xb0), want = 0, slot = -1; bool changed = false;
+    if (const char* m = w ? G(const char*, G(u32, 0x1c64548 + w * 4) + 0x1b4) : 0) if (*m) for (int i = 1; i < 256 && !want; i++) if (!_stricmp(Str(G(u16, 0x81545a + i * 2)), m)) want = i;
+    for (int i = 0; i < 7; i++) { const char* tag = Str(G(u16, e + 0x1dc + i * 2)); u8& m = G(u8, e + 0x1d4 + i); if (!_stricmp(tag, "tag_weapon_right") && slot < 0) slot = i; else if (m && !_strnicmp(tag, "tag_weapon", 10)) { m = 0; changed = true; } }
+    if (slot < 0 && want) for (int i = 0; i < 7 && slot < 0; i++) if (!G(u8, e + 0x1d4 + i) && !G(u16, e + 0x1dc + i * 2)) { slot = i; u32 s = G(u16, 0x1c7f154); G(u16, e + 0x1dc + i * 2) = s; G(u16, G(u32, 0x8aed00) + s * 8 + 2)++; }
+    if (slot >= 0 && G(u8, e + 0x1d4 + slot) != want) { G(u8, e + 0x1d4 + slot) = want; changed = true; }
+    if (changed) { CallA(0x4d6110, e); Log("player %d holds weapon %d, model %d", n + 1, w, want); }
+}
+static void Share() { // a weapon one player picks up goes to the other one too, while they have a hand free for it
+    static u32 had[2][4]; static bool was; u32 p[2] = { G(u32, E0 + 0xfc), G(u32, E1 + 0xfc) }; u32 got[2][4];
+    for (int n = 0; n < 2; n++) for (int i = 0; i < 4; i++) { u32 b = G(u32, p[n] + 0x518 + i * 4); got[n][i] = b & ~had[n][i]; had[n][i] = b; }
+    if (!was) { was = true; return; }
+    for (int n = 0; n < 2; n++) for (int w = 1; w < 128; w++) { u32 o = p[!n], d; if (!(got[n][w >> 5] >> (w & 31) & 1) || (G(u32, o + 0x518 + (w >> 5) * 4) >> (w & 31) & 1) || !(d = G(u32, 0x1c64548 + w * 4))) continue;
+        if (G(u32, d + 0x84) || G(int, d + 0x80) < 1 || G(int, d + 0x80) > 2 || (G(u8, o + 0x529) && G(u8, o + 0x52a))) continue; // the two slots for guns only
+        bool empty = !G(int, o + 0xb0) || (!G(u8, o + 0x529) && !G(u8, o + 0x52a)); { u32 a = w, c = o, f = 0x531e30; __asm__ volatile("call *%2" : "+a"(a), "+c"(c), "+r"(f) : : "edx", "memory", "cc"); }
+        int more = G(int, d + 0x1c0) - G(int, o + 0x118 + G(int, d + 0x1c8) * 4); if (more > 0) { u32 a = ENT + !n * ENTSZ, f = 0x520e40; __asm__ volatile("pushl $1\n pushl %2\n pushl %3\n call *%1\n addl $12,%%esp" : "+a"(a) : "b"(f), "S"(more), "D"(w) : "ecx", "edx", "memory", "cc"); }
+        had[!n][w >> 5] |= 1u << (w & 31); Log("player %d has weapon %d from player %d", 2 - n, w, n + 1);
+        if (empty) { if (n == 0) SelectHook(w, 0); else { u32 a = w, f = 0x532060; __asm__ volatile("xorl %%esi,%%esi\n call *%1" : "+a"(a), "+b"(f) : : "ecx", "edx", "esi", "memory", "cc"); } } }
+}
+// A player moves by their own commands, and a different number of them falls into each server frame. The body is shown on an even clock a little behind them.
+static struct { struct { int t; float v[4]; } h[16]; u32 n; float clock; } g_track[2];
+static void Sample(int k) { auto& a = g_track[k]; u32 p = G(u32, ENT + k * ENTSZ + 0xfc); int t = G(int, p); float v[4] = { G(float, p + 0x14), G(float, p + 0x18), G(float, p + 0x1c), G(float, p + 0xc8) };
+    if (a.n) { auto& l = a.h[(a.n - 1) & 15]; if (t == l.t) { memcpy(l.v, v, 16); return; } if (t < l.t || t - l.t > 500 || hypotf(v[0] - l.v[0], v[1] - l.v[1]) + fabsf(v[2] - l.v[2]) > 100) a.n = 0; }
+    auto& s = a.h[a.n++ & 15]; s.t = t; memcpy(s.v, v, 16); }
+static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G(u32, e + 0x1c8)) a.n = 0; if (a.n < 2) return;
+    float want = a.h[(a.n - 1) & 15].t - 60.f; a.clock += 50; if (fabsf(want - a.clock) > 200) a.clock = want; else a.clock += (want - a.clock) * 0.08f;
+    u32 i = a.n - 1, first = a.n > 16 ? a.n - 16 : 0; while (i > first && a.h[i & 15].t > a.clock) i--;
+    auto& x = a.h[i & 15]; auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 15]; float w = y.t > x.t ? (a.clock - x.t) / (y.t - x.t) : 0; w = w < 0 ? 0 : w > 1 ? 1 : w;
+    for (int j = 0; j < 3; j++) G(float, e + 0x20 + j * 4) = x.v[j] + (y.v[j] - x.v[j]) * w;
+    G(float, e + 0x48) = x.v[3] + remainderf(y.v[3] - x.v[3], 360) * w;
+}
 static void GuestInputs() { // each server frame, before the snapshots
     if (!g_joined) return;
-    Follow(); Downed(); Animate(); static u32 n; u8 c[48]; while (NetNextInput(c)) { memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); n++; }
+    Follow(); Downed(); static u32 n, old; u8 c[48];
+    while (NetNextInput(c)) { if (*(int*)c - G(int, 0x1c60534) > 300) { if (old++ % 100 == 0) Log("a command from before the restart left out"); continue; } // it would make the game ignore all newer ones
+        memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); Sample(1); n++; }
+    Sample(0); Share(); Hands(0); Hands(1); Animate(); Smooth(0); Smooth(1); // last: a command writes the player's own angles and place into the body
     static bool stick = getenv("COOP_STICK"); // measuring only: the guest stays above the host and neither can die
     if (stick) { float o[3]; memcpy(o, (void*)(G(u32, 0x1c60500) + 0x14), 12); o[2] += 80; CallA(0x4e8890, ENT + ENTSZ, (u32)o); G(u32, ENT + 0x128) |= 1; G(u32, ENT + ENTSZ + 0x128) |= 1; }
     static u32 k; if (++k % 40 == 0) { u32 p0 = G(u32, 0x1c60500), p1 = p0 + GCLSZ; Log("players: 1 at %.0f %.0f %.0f  2 at %.0f %.0f %.0f, %u guest inputs", G(float, p0 + 0x14), G(float, p0 + 0x18), G(float, p0 + 0x1c), G(float, p1 + 0x14), G(float, p1 + 0x18), G(float, p1 + 0x1c), n); }
@@ -236,7 +277,7 @@ static void __cdecl hConnect(int n) {
 }
 static void __cdecl hSpawn(u32 ent) { auto f = (void(__cdecl*)(u32))0x4e9010; f(ent); G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; f(ENT + ENTSZ); G(u16, ENT + ENTSZ + 0x118) = 0; Log("both players spawned"); }
 static void __cdecl hFrame(int a, int b) { // a loaded save brings back only player 1's data: player 2 is made again before the first frame
-    u32 e = ENT + ENTSZ; if (g_host && !G(u32, e + 0xfc)) {
+    KeepArgs(false); u32 e = ENT + ENTSZ; if (g_host && !G(u32, e + 0xfc)) {
         u32 s = G(u32, e + 0x104); Log("save loaded: player 2 in use %d, sentient %x, linked %d", G(u8, e + 0xa4), s, G(u8, e + 0xa0)); if (s) G(u8, s + 0x3e) = 0;
         ((u32(__cdecl*)(int))0x4e8f40)(1); G(u16, e + 0x118) = 0; G(u32, SVCL(1) + 0x2440) = e; G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; ((void(__cdecl*)(u32))0x4e9010)(e); G(u16, e + 0x118) = 0; g_joined = false; }
     ((void(__cdecl*)(int, int))0x4da970)(a, b); }
@@ -247,9 +288,11 @@ static void Imm(u32 a, u32 was, u32 to) { if (G(u32, a) != was) { Log("value at 
 
 // ---- guest: the playback's file reads
 static Bytes g_cur; static u32 g_played; static bool g_again;
+static void Shift(int ms) { G(int, 0x82243c) += ms; G(int, 0x825a04) += ms; G(int, 0x6204ec) += ms; } // the guest's clock
+static void Clock() { int snap = G(int, 0x617f14), d = snap - G(int, 0x825a04); if (g_connState == 4 && G(u8, 0x617dbc) && snap > 0 && (d > 400 || d < -200)) { Log("the clock was %d ms off", d); Shift(d - 50); } } // another mission's time, or far behind
 bool CoopRead(void* p, int n, int h, int* got) {
     if (!g_guest || !h || h != g_demoFile) return false; if (g_again && G(u8, 0x617dbc)) { *got = 0; return true; }
-    static size_t at; Bytes& cur = g_cur; static u32 waits, skipped, shown; int k = 0;
+    Clock(); static size_t at; Bytes& cur = g_cur; static u32 waits, skipped, shown; int k = 0;
     while (k < n) {
         if (at < cur.size()) { int c = (int)(cur.size() - at); if (c > n - k) c = n - k; memcpy((u8*)p + k, &cur[at], c); k += c; at += c; continue; }
         DWORD t0 = GetTickCount(); bool waited = false;
@@ -260,12 +303,13 @@ bool CoopRead(void* p, int n, int h, int* got) {
             if (GetTickCount() - t0 > 60000) { *got = k; return true; }
             waited = true; Sleep(1);
         }
-        waits += waited; if (shown && shown % 100 == 0 && at == 0) Log("shown %u snapshots, %u skipped, waited for the host %u times", shown, skipped, waits);
+        waits += waited; if (waited && g_connState == 4) Shift(-15); // too close behind the host
+        if (shown && shown % 100 == 0 && at == 0) Log("shown %u snapshots, %u skipped, waited for the host %u times", shown, skipped, waits);
     }
     *got = n; return true;
 }
 void CoopFrame() {
-    if (g_guest && G(u8, 0x617dbc) && g_connState == 4 && G(int, 0x617f14) - G(int, 0x825a04) > 400) G(int, 0x825a04) = G(int, 0x617f14) - 50; // behind the host: catch up
+    if (g_guest) { Clock(); static int low = 99; static DWORD since; int q = NetRecs(); if (q < low) low = q; if (GetTickCount() - since > 3000) { if (low >= 2 && low < 99 && g_connState == 4) Shift(15); low = 99; since = GetTickCount(); } } // more waiting than needed: a little closer
     if (g_again && !G(u8, 0x617dbc)) { g_again = false; Cmd("demo coop"); }
     if (g_host && NetUp() && !g_streaming && g_connState == 4) {
         static u32 stopped; if (g_recording && stopped != g_restarts) { stopped = g_restarts; Cmd("stoprecord"); } // the old mission's stream

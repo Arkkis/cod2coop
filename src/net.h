@@ -22,5 +22,6 @@ void NetSendReliable(char type, const Bytes& d); // host: arrives once, in order
 void NetSendFrame(Frame& f);                     // host: may be lost
 void NetSendInput(const u8* cmd48);              // guest
 bool NetNextInput(u8* cmd48);                    // host
+int NetRecs();                                  // guest: snapshots waiting
 bool NetNextRec(NetRec& r, u32& skipped);        // guest: the next record; frames older than the newest three are skipped
 void NetBye();                                   // tells the other side at once that this game is closing
