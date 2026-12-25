@@ -21,7 +21,7 @@ if [ -n "$VIDEO" ]; then # raw frames go through a pipe to ffmpeg
 	ff=$!
 fi
 env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -- bash -c '
-	unset WAYLAND_DISPLAY; [ -n "$DISPLAY" ] || exit 1; [ "$DISPLAY" != "$1" ] || exit 1; shift; "$@"' x "${DISPLAY:-}" \
+	unset WAYLAND_DISPLAY; [ -n "$DISPLAY" ] || exit 1; [ "$DISPLAY" != "$1" ] || exit 1; w=$2; shift 2; "$@"; WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx" "$w" -k' x "${DISPLAY:-}" "$(dirname "$PROTON")/files/bin/wineserver" \
 	timeout -k 5 "$t" "$PROTON" waitforexitandrun ./CoD2SP_s.exe "$@" > "$r/run.log" 2>&1
 WINEPREFIX="$r/prefix/pfx" "$(dirname "$PROTON")/files/bin/wineserver" -k 2>/dev/null
 [ -n "$VIDEO" ] && { for i in 1 2 3 4 5; do kill -0 $ff 2>/dev/null || break; sleep 1; done; kill -9 $ff 2>/dev/null; wait $ff; }

@@ -33,7 +33,7 @@ bool CoopWrite(const void* p, int n, int h) { // true: taken, nothing goes to di
     if (g_inSnap) g_snap.insert(g_snap.end(), (u8*)p, (u8*)p + n); else if (g_recording) g_cap.insert(g_cap.end(), (u8*)p, (u8*)p + n);
     return true;
 }
-static bool g_streaming, g_joined;
+static bool g_streaming, g_joined; static int g_first; // inputs left of the guest's first second
 static void CopyModel(u32 to, u32 from) { G(u8, to + 0x114) = G(u8, from + 0x114); G(u8, to + 0x115) = G(u8, from + 0x115); memcpy((void*)(to + 0x1d4), (void*)(from + 0x1d4), 0x16); for (int i = 0; i < 7; i++) if (u32 s = G(u16, to + 0x1dc + i * 2)) G(u16, G(u32, 0x8aed00) + s * 8 + 2)++; CallA(0x4d6110, to); }
 // ---- where the guest stands: beside the host's player, on the same truck or boat when the mission has put the host on one
 static const u32 E0 = ENT, E1 = ENT + ENTSZ, SOLID = 0x810011;
@@ -251,7 +251,7 @@ static void Join(bool all) {
     if (from) { CopyModel(e0, from); CopyModel(e1, from); }
     u32 q = all ? p1 : p0; if (int w = G(int, q + 0xb0) ? G(int, q + 0xb0) : G(u8, p0 + 0x85cc)) if (all || !G(u8, p1 + 0x85cc)) SelectHook(w, 0); if (all && G(int, q + 0xac)) SelectHook(G(int, q + 0xac), 1);
     Log("yaw %.0f", G(float, p0 + 0xc8)); Log("player 2 in: at %.0f %.0f %.0f, model %u from entity %d, linked %d flags %x, entities %d", o[0], o[1], o[2], G(u8, e1 + 0x114), from ? (from - ENT) / ENTSZ : -1, G(u8, e1 + 0xa0), G(u8, e1 + 0xa2), G(int, 0x1c6050c));
-    g_joined = true;
+    g_joined = true; g_first = 60;
 }
 static u32 HostTank();
 static bool Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the guest's game must see itself as player 0
@@ -385,6 +385,7 @@ static void GuestInputs() { // each server frame, before the snapshots
     if (!g_joined) { Park(); return; }
     Follow(); Downed(); Sentients(); static u32 n, old; u8 c[48];
     while (NetNextInput(c)) { if (*(int*)c - G(int, 0x1c60534) > 300) { if (old++ % 100 == 0) Log("a command from before the restart left out"); continue; } // it would make the game ignore all newer ones
+        if (g_first) { u32 p = G(u32, E1 + 0xfc); for (int i = 0; i < 3; i++) { int d = (short)(G(int, p + 0x85d0 + i * 4) - ((int*)c)[3 + i]); if (g_first == 60 || abs(d) > 2730) G(int, p + 0x54 + i * 4) = (G(int, p + 0x54 + i * 4) + d) & 0xffff; } g_first--; } // the mouse has turned while their game started, and on a ride the game sets it back: keep the view they were given
         memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); Sample(1); n++; }
     Sample(0); Share(); Hands(0); Hands(1); Animate(); Smooth(0); Smooth(1); // last: a command writes the player's own angles and place into the body
     static bool stick = getenv("COOP_STICK"); // measuring only: the guest stays above the host and neither can die
