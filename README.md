@@ -1,7 +1,7 @@
 # cod2coop
 
 Two-player co-op for the Call of Duty 2 campaign (`CoD2SP_s.exe`, your own copy of the game). In development: both players are in the
-mission and see each other; the second player cannot fight yet.
+mission and see each other; the second player can fight, but looks stiff to the other player.
 
 The host runs the mission. The second player is a real player on the host's game, and their own game shows the host's world live.
 

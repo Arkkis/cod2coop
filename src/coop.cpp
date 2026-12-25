@@ -110,6 +110,31 @@ extern "C" void __cdecl CmdHook(u32 e) { // a player's command, just before the 
     int n = (e - ENT) / ENTSZ; if (n > 1 || !g_down[n]) return; u32 c = G(u32, e + 0xfc) + 0x85c4; G(u32, c + 4) = 0x100; G(u32, c + 0x18) = 0; } // lying, no walking, no shooting
 extern "C" void CmdEntry();
 __asm__(".globl _CmdEntry\n_CmdEntry:\n pushal\n pushl %eax\n call _CmdHook\n addl $4,%esp\n popal\n pushl $0x4e7bc0\n ret\n");
+// Weapons. The game tells only player 1 which weapon to take in hand ("sw", "offhand"); the guest listens to names of its own instead.
+extern "C" { u32 oSelect, oOffhand; void SelectEntry(); void OffhandEntry();
+void __cdecl SelectHook(int w, int offhand) { char b[32]; snprintf(b, sizeof b, offhand ? "offhan2 %d" : "s2 %d", w); Tell(b); } }
+__asm__(".globl _SelectEntry\n_SelectEntry:\n cmpl $1,%esi\n je 1f\n jmp *_oSelect\n1: pushal\n pushl $0\n pushl %eax\n call _SelectHook\n addl $8,%esp\n popal\n ret\n"
+    ".globl _OffhandEntry\n_OffhandEntry:\n cmpl $1,%esi\n je 1f\n jmp *_oOffhand\n1: pushal\n pushl $1\n pushl %eax\n call _SelectHook\n addl $8,%esp\n popal\n ret\n");
+// What a mission script does to "the player" (weapons, ammunition, stances) is done to both.
+static const char* const kBoth[] = { "giveweapon", "takeweapon", "takeallweapons", "switchtoweapon", "switchtooffhand", "givestartammo", "givemaxammo", "setplayerangles", "setviewmodel", "allowstand", "allowcrouch", "allowprone",
+    "allowleanleft", "allowleanright", "freezecontrols", "setautopickup", "setweaponslotweapon", "setweaponslotammo", "setweaponslotclipammo", "setweaponclipammo", "enablehealthshield", "setorigin" };
+static const int NBOTH = sizeof kBoth / sizeof *kBoth; typedef void(__cdecl* Method)(u32); static Method g_method[NBOTH];
+template <int I> static void __cdecl Both(u32 ref) {
+    g_method[I](ref); if (ref || !g_joined) return; // entity 0 = player 1
+    if (I == NBOTH - 1) g_place = true; else g_method[I](1); } // moved by the script: the guest is put beside the host
+template <int I> static void HookBoth() {
+    if constexpr (I < NBOTH) { int k = 0; while (k < 52 && strcmp(G(char*, 0x570908 + k * 12), kBoth[I])) k++;
+        if (k == 52) Log("no script method %s", kBoth[I]); else { u32 to = (u32)Both<I>; g_method[I] = G(Method, 0x57090c + k * 12); Poke(0x57090c + k * 12, &to, 4); }
+        HookBoth<I + 1>(); } }
+// The scripts know one player, level.player. In their comparisons the guest is that player too, and a field the guest does not have is read from player 1.
+static int PlayerOf(u32 id) { u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8); return (k & 0x1f) == 0x15 && !(k >> 8) && G(u16, o + 6) < 2 ? G(u16, o + 6) : -1; } // a script object: which player, or -1
+extern "C" { u32 g_same;
+void __cdecl SamePlayer(u32* l, u32* r) { g_same = l[1] == 1 && r[1] == 1 && PlayerOf(l[0]) + PlayerOf(r[0]) == 1 && PlayerOf(l[0]) >= 0 && PlayerOf(r[0]) >= 0; }
+u32 __cdecl OtherPlayer(u32 id) { if (PlayerOf(id) != 1) return 0; u32 a = 0, f = 0x467450; __asm__ volatile("pushl $0\n call *%1\n addl $4,%%esp" : "+a"(a), "+r"(f) : : "ecx", "edx", "memory", "cc"); return a; }
+void EqualEntry(); void FieldEntry(); }
+__asm__(".globl _EqualEntry\n_EqualEntry:\n pushl %ecx\n pushal\n pushl %eax\n pushl %ecx\n call _SamePlayer\n addl $8,%esp\n popal\n pushl _g_same\n movl $0x466710,%edx\n call *%edx\n popl %edx\n popl %ecx\n testl %edx,%edx\n je 1f\n movl $1,(%ecx)\n1: ret\n"
+    ".globl _FieldEntry\n_FieldEntry:\n pushl %ebx\n pushl %eax\n movl $0x4652d0,%ecx\n call *%ecx\n testl %edx,%edx\n jne 1f\n pushl %eax\n pushl %ebx\n call _OtherPlayer\n addl $4,%esp\n popl %ecx\n xorl %edx,%edx\n testl %eax,%eax\n movl %eax,%ebx\n movl %ecx,%eax\n je 1f\n"
+    " movl (%esp),%eax\n movl $0x4652d0,%ecx\n call *%ecx\n1: leal 4(%esp),%esp\n popl %ebx\n ret\n");
 static void Join(bool all) {
     u32 e0 = E0, e1 = E1, p0 = G(u32, e0 + 0xfc), p1 = G(u32, e1 + 0xfc); float* o = (float*)(p0 + 0x14);
     if (all) { memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; Look(); g_place = true; if (g_restarts) { Tell("time_slow 0 1 1"); Tell("snd_fade 1 0"); Tell("clear_blur"); Tell("closedeadscreen"); } /* the guest's game still shows the failed mission */ for (int i = 0; i < 2; i++) { g_down[i] = false; g_maxHealth[i] = G(int, ENT + i * ENTSZ + 0x13c); } Log("health %d %d", g_maxHealth[0], g_maxHealth[1]); } // same weapons and stance as the host's player
@@ -117,6 +142,7 @@ static void Join(bool all) {
     for (int i = 2; i < G(int, 0x1c6050c); i++) { u32 e = ENT + i * ENTSZ; if (!G(u8, e + 0xa4) || G(u8, e) != 9 || !G(u8, e + 0x114)) continue;
         float dx = G(float, e + 0xdc) - o[0], dy = G(float, e + 0xe0) - o[1], d = dx * dx + dy * dy; if (d < best) { best = d; from = e; } }
     if (from) { CopyModel(e0, from); CopyModel(e1, from); }
+    if (int w = G(int, p0 + 0xb0) ? G(int, p0 + 0xb0) : G(u8, p0 + 0x85cc)) if (all || !G(u8, p1 + 0x85cc)) SelectHook(w, 0); if (all && G(int, p0 + 0xac)) SelectHook(G(int, p0 + 0xac), 1);
     Log("yaw %.0f", G(float, p0 + 0xc8)); Log("player 2 in: at %.0f %.0f %.0f, model %u from entity %d, linked %d flags %x, entities %d", o[0], o[1], o[2], G(u8, e1 + 0x114), from ? (from - ENT) / ENTSZ : -1, G(u8, e1 + 0xa0), G(u8, e1 + 0xa2), G(int, 0x1c6050c));
     g_joined = true;
 }
@@ -216,7 +242,7 @@ void CoopInit() {
     char ini[MAX_PATH], rb[16]; GetModuleFileNameA(0, ini, MAX_PATH); strcpy(strrchr(ini, '\\') + 1, "d3d9.ini"); GetPrivateProfileStringA("coop", "role", "", rb, sizeof rb, ini);
     const char* r = getenv("COOP_ROLE"); if (!r) r = rb; g_host = !strcmp(r, "host"); g_guest = !strcmp(r, "guest"); if (!g_host && !g_guest) return;
     u32 a = 0x4acfb0; Poke(0x4acfb4, (void*)a, 4); // a player entity is drawn like any model
-    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a3, 0xf5bd08, (u32)&g_isDemo); }
+    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
@@ -224,6 +250,8 @@ void CoopInit() {
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
         HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
+        oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>();
+        for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry);
         Poke(0x44a230, "\x33\xc0\xa3\xdc\x59\x82\x00\xa2\xe0\x59\x82\x00\xc3", 13); // no saves with two players
     }
     HookExit(); NetStart(g_host); Log("role %s", r);
