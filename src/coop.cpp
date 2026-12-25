@@ -131,15 +131,40 @@ static void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, flo
     Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
 }
 void CoopKill(int n) { if (n == 2) { if (g_tank) G(int, g_tank + 0x13c) -= 2500; return; } /* the guest's tank takes hits */ u32 e = ENT + n * ENTSZ; G(int, e + 0x13c) = 0; hDie(e, e, e, 100, 0, 0, 0, 0); } // cmd.txt, for tests
+void CoopHurt(int n, int health) { G(int, ENT + n * ENTSZ + 0x13c) = health; } // cmd.txt, for tests
 void CoopWin(const char* next) { snprintf((char*)0x1c57d88, 64, "%s", next); G(int, 0x1c60fe4) = 1; G(int, 0x1c60fe8) = 0; G(int, 0x1c60fec) = 0; G(int, 0x1c60fe0) = 1; } // cmd.txt: as if the mission had been won
+static int g_red, g_redEnd; // since when player 2 is badly hurt, and when that ended
+static u32 Dvar(const char* n) { return ((u32(__cdecl*)(const char*))0x431260)(n); }
+static int DvarNum(const char* n, int none) { u32 v = Dvar(n); if (!v) return none; int i = G(int, v + 8); return i < 0x10000 ? i : atoi((char*)i); } // the value itself, or a text when a script made it
+static int Skill() { return DvarNum("g_gameskill", 1); }
+static void Blur(float v, int ms) { char b[48]; snprintf(b, sizeof b, "scr_blu2 0 %f 0 1", v); Tell(b); snprintf(b, sizeof b, "scr_blu2 %d 0.0 0 1", ms); Tell(b); }
+static void __cdecl BlurHook(const char*, const char* s) { // a hit on the host blurs only the host's screen; what the mission blurs is for both
+    char b[64]; snprintf(b, sizeof b, "%s", s); Tell(b); int ms = 0; float v = 0; if (sscanf(b, "scr_blur %d %f", &ms, &v) == 2 && !(ms == 0 && (v == 3 || v == 2.5f))) { b[7] = '2'; Tell(b); } }
 static void Downed() { // each server frame
     static int last, hurt, was; int now = G(int, 0x1c60534), dt = now - last; if (dt < 0 || dt > 1000) dt = 0; last = now;
     for (int n = 0; n < 2; n++) { u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc), q = G(u32, ENT + !n * ENTSZ + 0xfc); if (!g_down[n]) continue;
         G(int, e + 0x13c) = 1; float d = 0; for (int i = 0; i < 3; i++) { float x = G(float, p + 0x14 + i * 4) - G(float, q + 0x14 + i * 4); d += x * x; }
         g_help[n] = !g_down[!n] && d < 90 * 90 && (G(u32, q + 0x85c8) & 0x28) ? g_help[n] + dt : !g_down[!n] && G(u32, E0 + 0x1c8) && G(u32, E1 + 0x1c8) ? g_help[n] + dt / 3 : 0; // on a ride nobody can get to the other, so it passes by itself
         if (g_help[n] >= 3000) { Up(n, g_maxHealth[n] / 2); Say(n ? "Player 2 is back up." : "Player 1 is back up."); } }
-    int h = G(int, E1 + 0x13c); if (h < was) hurt = now; if (now < hurt) hurt = now; // the mission's scripts heal only player 1
-    if (!g_down[1] && h > 0 && h < g_maxHealth[1] && now - hurt > 5000) G(int, E1 + 0x13c) = h = g_maxHealth[1]; was = h;
+    int h = G(int, E1 + 0x13c), top = g_maxHealth[1], skill = Skill(); if (now < hurt) { hurt = now; g_red = 0; } if (h > was) was = h; // the mission's scripts look after player 1 only: the same rules for player 2
+    bool red = g_down[1] || (h > 0 && h <= top * (skill > 1 ? 0.35f : skill ? 0.28f : 0.01f)); bool deep = g_red && !g_redEnd; static int step;
+    if (h < was) { hurt = now; if (!red || deep) Blur(2.5f, 800); } if (red && !deep) { deep = true; g_red = now; g_redEnd = 0; Blur(3, 2000); }
+    if (!g_down[1] && h > 0 && h < top) { if (!deep) { if (now - hurt >= (skill > 1 ? 1200 : skill ? 2000 : 3000)) h = top; } else if (now - hurt > (skill ? 3000 : 4500) && now - step >= 50) { h = std::min(top, h + std::max(1, top / 10)); step = now; } G(int, E1 + 0x13c) = h; }
+    if (deep && !g_down[1] && h >= top) g_redEnd = now; was = h;
+}
+struct Hud { int type; float x, y, z, scale; int font, align, screen; u8 color[4], from[4]; int fadeAt, fadeFor, label, w, h, material, rest[13], text, sort[2]; }; static_assert(sizeof(Hud) == 0x80, "Hud");
+static int Named(int first, int most, const char* s) { for (int i = 1; i < most; i++) { u32 t = G(u16, 0x815420 + (first + i) * 2); if (!t) break; if (!_stricmp((char*)(G(u32, 0x8aed00) + t * 8 + 4), s)) return i; } return -1; } // the number of a material or a text
+static void HurtScreen(Hud* list) { // the red edges and the warning are the host's; the guest gets them for their own health
+    static const int kFor[4] = { 150, 160, 240, 250 }, kFade[4] = { 100, 160, 240, 1 }; static const u8 kTo[5] = { 153, 255, 217, 153, 153 }; // the beat of the game's own script
+    int now = G(int, 0x1c60534), material = Named(0x6ed, 0x80, "overlay_low_health"), text = Named(0x4ed, 0x200, "GAME_GET_TO_COVER"), n = 0;
+    bool show = text > 0 && g_red && !g_redEnd && !g_down[1] && DvarNum("takeCoverWarnings", 0) > 5 && Skill() < 3;
+    for (int i = 0; i < 0x100 && list[i].type; i++) if (!(list[i].type == 1 && list[i].text == text)) { if (n != i) list[n] = list[i]; n++; }
+    for (int i = n; i < 0x100 && list[i].type; i++) memset(&list[i], 0, sizeof(Hud));
+    u8 from = 0, to = 0; int at = 0, len = 0;
+    if (g_red && !g_redEnd) { int t = (now - g_red) % 800, k = 0; at = now - t; while (t >= kFor[k]) { t -= kFor[k]; at += kFor[k++]; } from = now - g_red < 150 ? 0 : kTo[k]; to = kTo[k + 1]; len = kFade[k]; }
+    else if (g_redEnd && now - g_redEnd < 500) { from = 153; at = g_redEnd; len = 500; }
+    for (int i = 0; i < n; i++) if (list[i].type == 3 && list[i].material == material) { list[i].from[3] = from; list[i].color[3] = to; list[i].fadeAt = at; list[i].fadeFor = len; }
+    if (show && n < 0xff) { Hud& h = list[n]; memset(&h, 0, sizeof h); h.type = 1; h.y = -40; h.scale = 2; h.align = 6; h.screen = 0x12; h.color[0] = h.from[0] = 255; h.color[1] = h.color[2] = h.from[1] = h.from[2] = 230; h.color[3] = to; h.from[3] = from; h.fadeAt = at; h.fadeFor = len; h.text = text; }
 }
 extern "C" void __cdecl CmdHook(u32 e) { // a player's command, just before the game uses it
     int n = (e - ENT) / ENTSZ; if (n > 1 || !(g_down[n] || (n && g_tank && g_tankOut))) return; u32 c = G(u32, e + 0xfc) + 0x85c4; G(u32, c + 4) = 0x100; G(u32, c + 0x18) = 0; } // lying, no walking, no shooting
@@ -222,7 +247,6 @@ extern "C" { void StepEntry(); u32 __cdecl StepGuest() { return g_joined && G(u3
 __asm__(".globl _StepEntry\n_StepEntry:\n movl $0x4e8180,%edx\n call *%edx\n call _StepGuest\n testl %eax,%eax\n je 1f\n movl $0x4e8180,%edx\n call *%edx\n1: ret\n"); // the step that sets off triggers and tells the enemies where a player is: the game does it for player 1 only
 static void Sentients() { u32 a = G(u32, ENT + 0x104), b = G(u32, E1 + 0x104); if (a && b) { G(int, b + 8) = G(int, a + 8); G(u8, b + 0xc) = G(u8, a + 0xc); } } // how much the enemies want to shoot the player, set by difficulty and scripts
 // ---- checkpoints: the game's save holds player 1 only. Player 2 is kept beside it, found again by mission, time and place.
-static u32 Dvar(const char* n) { return ((u32(__cdecl*)(const char*))0x431260)(n); }
 struct Kept { char map[64]; int time, health; float host[3], at[3], look[3]; u8 ps[PSSZ]; }; static std::vector<Kept> g_kept; static bool g_loaded; static const char* const KEPT = "main/coop-saves.dat"; static const u32 KEPTID = 0x31504f43;
 static void ReadKept() { static bool once; if (once) return; once = true; FILE* f = fopen(KEPT, "rb"); if (!f) return; u32 id = 0; static Kept k; if (fread(&id, 4, 1, f) == 1 && id == KEPTID) while (g_kept.size() < 40 && fread(&k, sizeof k, 1, f) == 1) { k.map[63] = 0; g_kept.push_back(k); } fclose(f); }
 static const char* MapName() { u32 v = Dvar("mapname"); return v ? G(char*, v + 8) : ""; }
@@ -244,7 +268,7 @@ static void Return() { u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc); const
     float o[3]; memcpy(o, k.at, 12); CallA(0x4e8890, E1, (u32)o); g_place = false; G(int, E1 + 0x13c) = k.health; Log("player 2 back at %.0f %.0f %.0f with health %d", o[0], o[1], o[2], k.health); g_back = 0; }
 static void Join(bool all) {
     u32 e0 = E0, e1 = E1, p0 = G(u32, e0 + 0xfc), p1 = G(u32, e1 + 0xfc); float* o = (float*)(p0 + 0x14);
-    if (all) { G(u32, e1 + 0x128) &= ~5u; memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; Look(); g_place = true; if (g_restarts) { Tell("time_slow 0 1 1"); Tell("snd_fade 1 0"); Tell("clear_blur"); Tell("closedeadscreen"); } /* the guest's game still shows the failed mission */ for (int i = 0; i < 2; i++) { g_down[i] = false; g_maxHealth[i] = G(int, ENT + i * ENTSZ + 0x13c); } Log("health %d %d", g_maxHealth[0], g_maxHealth[1]); if (g_back) Return(); } // same weapons and stance as the host's player
+    if (all) { G(u32, e1 + 0x128) &= ~5u; memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; Look(); g_place = true; if (g_restarts) { Tell("time_slow 0 1 1"); Tell("snd_fade 1 0"); Tell("clear_blur"); Tell("closedeadscreen"); } /* the guest's game still shows the failed mission */ g_red = g_redEnd = 0; for (int i = 0; i < 2; i++) { g_down[i] = false; g_maxHealth[i] = G(int, ENT + i * ENTSZ + 0x13c); } Log("health %d %d", g_maxHealth[0], g_maxHealth[1]); if (g_back) Return(); } // same weapons and stance as the host's player
     float best = 1e18f; u32 from = 0;
     for (int i = 2; i < G(int, 0x1c6050c); i++) { u32 e = ENT + i * ENTSZ; if (!G(u8, e + 0xa4) || G(u8, e) != 9 || !G(u8, e + 0x114)) continue;
         float dx = G(float, e + 0xdc) - o[0], dy = G(float, e + 0xe0) - o[1], d = dx * dx + dy * dy; if (d < best) { best = d; from = e; } }
@@ -259,7 +283,7 @@ static bool Snapshot2() { // the guest's snapshot, with the players' numbers swa
     int* list = (int*)0x8224a4; int n = G(int, 0x8224a0); u32 e0 = ENT;
     bool hostIn = n > 0 && list[0] == 0; if (hostIn) list[0] = 1;
     static u8 buf[0x4000]; struct { int over; u8* data; int max, cur, rd, bit; } m = { 0, buf, 0x4000, 0, 0, 0 };
-    G(u32, cl + 0x2444 + 0xa8) = 0;
+    G(u32, cl + 0x2444 + 0xa8) = 0; HurtScreen((Hud*)(cl + 0x2444 + 0x5c0));
     CallSI(0x44af00, &m, cl); if (m.over || m.cur >= m.max) { Log("snapshot too long"); return false; }
     buf[m.cur++] = 4;
     g_snap.clear(); g_inSnap = true;
@@ -500,14 +524,14 @@ static void Start(bool host, const char* join, bool menu) { // for the rest of t
     static u32 zero = 0; if (g_guest) Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     for (u32 c : { 0x44ab8c, 0x40fa2f, 0x40f8fe }) HookCall(c, (void*)hFullMenu);
     if (g_guest) for (u32 c : { 0x446f20, 0x446f60, 0x446fa0, 0x446fb0, 0x447190, 0x446a90 }) Poke(c, "\xc3", 1); // restart, load, next mission: only the host does these
-    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); }
+    if (g_guest) { HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); Imm(0x4a6efb, 0x57f608, (u32)"scr_blu2"); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
-        HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
+        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
         for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
         HookCall(0x4e40a9, (void*)KeepEntry); HookCall(0x4da55a, (void*)LoadEntry);

@@ -16,7 +16,7 @@ void Log(const char* f, ...); bool Poke(u32 a, const void* p, int n); void* Hook
 typedef int(__cdecl* FileIO)(void*, int, int);
 void Cmd(const char* s) { char b[1024]; snprintf(b, sizeof b, "%s\n", s); ((void(__cdecl*)(int, const char*))0x41b0a0)(2, b); }
 
-bool CoopWrite(const void* p, int n, int h); bool CoopRead(void* p, int n, int h, int* got); void CoopFrame(); void CoopInit(); void CoopWin(const char*); void CoopKill(int n);
+bool CoopWrite(const void* p, int n, int h); bool CoopRead(void* p, int n, int h, int* got); void CoopFrame(); void CoopInit(); void CoopWin(const char*); void CoopKill(int n); void CoopHurt(int n, int health);
 int __cdecl MenuOpen(const char* name, int* h, int a, int b); bool MenuRead(char* p, int n, int h, FileIO read);
 // ---- demo writes: measure per frame
 static FileIO oWrite, oRead;
@@ -46,6 +46,7 @@ static void Script() {
         if (!strncmp(l, "wait ", 5)) { g_wait = GetTickCount() + atoi(l + 5); return; }
         if (!strcmp(l, "until level")) { g_untilLevel = true; return; }
         if (!strncmp(l, "coopkill ", 9)) { CoopKill(atoi(l + 9)); continue; }
+        if (int n, h; sscanf(l, "coophurt %d %d", &n, &h) == 2) { CoopHurt(n, h); continue; }
         if (!strncmp(l, "coopwin ", 8)) { CoopWin(l + 8); continue; }
         if (!strcmp(l, "quitnow")) { Cmd("quit"); return; }
         Cmd(l);
