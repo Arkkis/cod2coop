@@ -63,13 +63,44 @@ static void Look() { u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc); // the 
 static bool g_place; // the guest still needs a place on foot
 static void Place() { float o[3]; g_place = !Spot(false, o); if (g_place) memcpy(o, (void*)(G(u32, E0 + 0xfc) + 0x14), 12); CallA(0x4e8890, E1, (u32)o); static int n; if (!g_place || n++ % 100 == 0) Log("guest %s at %.0f %.0f %.0f", g_place ? "waits for free ground" : "placed", o[0], o[1], o[2]); }
 static int LinkTo(u32 ent, u32 parent, u32 tag) { int r; __asm__ volatile("pushl %3\n pushl %2\n call *%4\n addl $8,%%esp" : "=a"(r) : "b"(ent), "S"(parent), "D"(tag), "a"(0x4d6540) : "ecx", "edx", "memory", "cc"); return r; }
+// Tanks: the guest drives one of their own, the same as the host's.
+static u32 g_tank; static int g_tankFull, g_tankOut; static void Say(const char* s);
+static u32 HostTank() { u32 v = G(u32, E0 + 0xf4); if (v >= 0x7ff) return 0; v = ENT + v * ENTSZ; u32 d = G(u32, v + 0x108); return d && !(G(u32, d + 0x174) & 2) && G(short, 0x1c7fac0 + G(short, d + 0x170) * 0x270) == 1 ? v : 0; } // a tank the player steers, not one on a path
+static bool TankSpot(u32 tank, float* out) {
+    float *o = (float*)(tank + 0xdc), yaw = G(float, tank + 0xec);
+    for (float d = 350; d < 1000; d += 150) for (float turn : { -90.f, 90.f, -135.f, 135.f, 180.f, -45.f, 45.f }) {
+        float a = (yaw + turn) * 0.0174533f, up[3] = { o[0] + d * cosf(a), o[1] + d * sinf(a), o[2] + 200 }, dn[3] = { up[0], up[1], o[2] - 300 }; Tr t; Trace(t, up, dn); if (t.in() || t.frac >= 1) continue;
+        float z = up[2] - 500 * t.frac; if (fabsf(z - o[2]) > 120) continue; bool free = true;
+        for (int i = 2; i < G(int, 0x1c6050c) && free; i++) { u32 e = ENT + i * ENTSZ; if (G(u8, e + 0xa4) && G(u32, e + 0x108) && hypotf(G(float, e + 0xdc) - up[0], G(float, e + 0xe0) - up[1]) < 300) free = false; }
+        if (free) { out[0] = up[0]; out[1] = up[1]; out[2] = z + 8; return true; } }
+    return false; }
+static const char* Str(u32 id);
+static u8 FullModel(u8 m) { // the player's tank has a model for looking out of it, without the gun; the other player should see the whole tank
+    std::string n = Str(G(u16, 0x81545a + m * 2)); size_t at = n.find("_viewmodel"); if (at == n.npos) return m; n.erase(at, 10);
+    for (int i = 1; i < 256; i++) if (G(u16, 0x81545a + i * 2) && n == Str(G(u16, 0x81545a + i * 2))) return i; return m; }
+static void UseVehicle(u32 v, u32 player) { ((void(__cdecl*)(u32, u32, u32))0x512f00)(v, player, player); } // gets in, or out
+static void LeaveTank() { if (!g_tank) return; if (G(u32, E1 + 0xf4) != 0x7ff) UseVehicle(g_tank, E1); ((void(__cdecl*)(u32))0x4ef570)((g_tank - ENT) / ENTSZ); g_tank = 0; Log("the guest's tank is gone"); }
+static bool Tank() { // each server frame; true: the guest is in a tank of their own
+    static int retry; int now = G(int, 0x1c60534); u32 t = HostTank(); if (now < retry - 5000) retry = 0;
+    if (!t) { if (g_tank) { LeaveTank(); g_place = true; } return false; }
+    if (!g_tank) { float o[3]; if (now < retry) return false; retry = now + 1000; if (!TankSpot(t, o)) { Log("no room for a second tank"); return false; }
+        if (G(u32, E1 + 0x1c8)) CallA(0x4d6720, E1);
+        u32 v = ((u32(__cdecl*)())0x4d7a30)(); G(u8, v + 0x114) = FullModel(G(u8, t + 0x114)); memcpy((void*)(v + 0xdc), o, 12); memcpy((void*)(v + 0xe8), (void*)(t + 0xe8), 12);
+        ((void(__cdecl*)(u32, const char*, int))0x511af0)(v, (const char*)(0x1c7fa80 + G(short, G(u32, t + 0x108) + 0x170) * 0x270), 0);
+        g_tankFull = G(int, t + 0x13c); if (g_tankFull < 3000) g_tankFull = 3000; G(int, v + 0x13c) = g_tankFull; g_tankOut = 0; g_tank = v; g_place = false; G(u32, G(u32, E1 + 0xfc) + 0x7c) &= ~0x60000; G(u32, E1 + 0xf4) = 0x7ff; /* copied from the host on joining */ UseVehicle(v, E1); Look();
+        Log("the guest's own %s, entity %d at %.0f %.0f %.0f, health %d", (char*)(0x1c7fa80 + G(short, G(u32, t + 0x108) + 0x170) * 0x270), (v - ENT) / ENTSZ, o[0], o[1], o[2], g_tankFull); return true; }
+    int& h = G(int, g_tank + 0x13c); static int was, hurt; if (h < was) { hurt = now; Log("the guest's tank is hit, health %d", h - g_tankFull + 2000); } if (now < hurt) hurt = now;
+    if (!g_tankOut && h < g_tankFull - 2000) { g_tankOut = now + 15000; Say("Player 2's tank is knocked out for 15 seconds."); }
+    if (g_tankOut) { h = g_tankFull; if (now > g_tankOut || g_tankOut - now > 15000) { g_tankOut = 0; Say("Player 2's tank is running again."); } } else if (h < g_tankFull && now - hurt > 8000) h = g_tankFull;
+    was = h; return true; }
 static float g_seat[3]; // the guest's place on the ride, along the axes of the point the host is attached to
 static void RideAxis(u32 ent, float* m) { __asm__ volatile("pushl %1\n call *%2\n addl $4,%%esp" : "+a"(ent) : "S"(m), "D"(0x4d6ad0) : "ecx", "edx", "memory", "cc"); } // three axes, then the place
 static void __cdecl hRide(u32 ent) { // the game puts an attached player exactly on the point
-    ((void(__cdecl*)(u32))0x4d6ec0)(ent); if (ent != E1) return;
+    ((void(__cdecl*)(u32))0x4d6ec0)(ent); if (ent != E1 || g_tank) return;
     float m[12]; RideAxis(ent, m); for (int i = 0; i < 3; i++) { float d = m[i] * g_seat[0] + m[3 + i] * g_seat[1] + m[6 + i] * g_seat[2]; G(float, ent + 0x20 + i * 4) += d; G(float, ent + 0xdc + i * 4) += d; }
 }
 static void Follow() { // each server frame
+    if (Tank()) return;
     u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc), l0 = G(u32, E0 + 0x1c8), l1 = G(u32, E1 + 0x1c8); static float last[3]; float* h = (float*)(p0 + 0x14);
     bool jump = hypotf(h[0] - last[0], h[1] - last[1]) + fabsf(h[2] - last[2]) > 250; memcpy(last, h, 12);
     if (l0) { static u32 failed;
@@ -93,7 +124,7 @@ static void Say(const char* s) { // on both screens: the guest's game gets the h
 static void Up(int n, int health) { u32 e = ENT + n * ENTSZ; g_down[n] = false; g_help[n] = 0; G(u32, e + 0x128) &= ~0x25u; G(int, e + 0x13c) = health; }
 static void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir, int loc) {
     int n = e == E0 ? 0 : 1; if (!g_joined || !NetUp()) { oDie(e, by, who, dmg, mod, weap, dir, loc); return; }
-    if (g_down[!n]) { Log("both down"); Up(0, 0); Up(1, 1); G(u32, E1 + 0x128) |= 5; oDie(E0, E0, E0, 100000, 12, 0, 0, 0); return; }
+    if (g_down[!n] || g_tank) { Log("both down"); g_down[0] = g_down[1] = true; Up(0, 0); Up(1, 1); G(u32, E1 + 0x128) |= 5; oDie(E0, E0, E0, 100000, 12, 0, 0, 0); return; }
     g_down[n] = true; g_help[n] = 0; G(int, e + 0x13c) = 1; G(u32, e + 0x128) = (G(u32, e + 0x128) & ~0x20u) | 5; // no more damage, no target for the enemy
     Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
 }
@@ -103,13 +134,13 @@ static void Downed() { // each server frame
     static int last, hurt, was; int now = G(int, 0x1c60534), dt = now - last; if (dt < 0 || dt > 1000) dt = 0; last = now;
     for (int n = 0; n < 2; n++) { u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc), q = G(u32, ENT + !n * ENTSZ + 0xfc); if (!g_down[n]) continue;
         G(int, e + 0x13c) = 1; float d = 0; for (int i = 0; i < 3; i++) { float x = G(float, p + 0x14 + i * 4) - G(float, q + 0x14 + i * 4); d += x * x; }
-        g_help[n] = !g_down[!n] && d < 90 * 90 && (G(u32, q + 0x85c8) & 0x28) ? g_help[n] + dt : 0;
+        g_help[n] = !g_down[!n] && d < 90 * 90 && (G(u32, q + 0x85c8) & 0x28) ? g_help[n] + dt : !g_down[!n] && G(u32, E0 + 0x1c8) && G(u32, E1 + 0x1c8) ? g_help[n] + dt / 3 : 0; // on a ride nobody can get to the other, so it passes by itself
         if (g_help[n] >= 3000) { Up(n, g_maxHealth[n] / 2); Say(n ? "Player 2 is back up." : "Player 1 is back up."); } }
     int h = G(int, E1 + 0x13c); if (h < was) hurt = now; if (now < hurt) hurt = now; // the mission's scripts heal only player 1
     if (!g_down[1] && h > 0 && h < g_maxHealth[1] && now - hurt > 5000) G(int, E1 + 0x13c) = h = g_maxHealth[1]; was = h;
 }
 extern "C" void __cdecl CmdHook(u32 e) { // a player's command, just before the game uses it
-    int n = (e - ENT) / ENTSZ; if (n > 1 || !g_down[n]) return; u32 c = G(u32, e + 0xfc) + 0x85c4; G(u32, c + 4) = 0x100; G(u32, c + 0x18) = 0; } // lying, no walking, no shooting
+    int n = (e - ENT) / ENTSZ; if (n > 1 || !(g_down[n] || (n && g_tank && g_tankOut))) return; u32 c = G(u32, e + 0xfc) + 0x85c4; G(u32, c + 4) = 0x100; G(u32, c + 0x18) = 0; } // lying, no walking, no shooting
 extern "C" void CmdEntry();
 __asm__(".globl _CmdEntry\n_CmdEntry:\n pushal\n pushl %eax\n call _CmdHook\n addl $4,%esp\n popal\n pushl $0x4e7bc0\n ret\n");
 // Weapons. The game tells only player 1 which weapon to take in hand ("sw", "offhand"); the guest listens to names of its own instead.
@@ -133,12 +164,15 @@ template <int I> static void HookBoth() {
         HookBoth<I + 1>(); } }
 // The scripts know one player, level.player. In their comparisons the guest is that player too, and a field the guest does not have is read from player 1.
 static int PlayerOf(u32 id) { u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8); return (k & 0x1f) == 0x15 && !(k >> 8) && G(u16, o + 6) < 2 ? G(u16, o + 6) : -1; } // a script object: which player, or -1
+static int EntOf(u32 id) { u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8); return (k & 0x1f) == 0x15 && !(k >> 8) ? G(u16, o + 6) : -1; }
+static int TankNo() { return g_tank ? (g_tank - ENT) / ENTSZ : -2; } // to the scripts the guest's tank is level.playervehicle too
 static u32 Where() { return *G(u32*, 0xa0188c); } // the place in the script that called the engine
 static int g_meant, g_meantAt; static u32 g_meantIn; static void Meant(int n, u32 in = Where()) { g_meant = n; g_meantAt = G(int, 0x1c60534); g_meantIn = in; } // whom the script's last test of "the player" was true for
 extern "C" { u32 g_same;
-void __cdecl SamePlayer(u32* l, u32* r, u32 frame, u32 from) { g_same = 0; if (l[1] != 1 || r[1] != 1) return; int a = PlayerOf(l[0]), b = PlayerOf(r[0]); if (a < 0 || b < 0) return; g_same = a + b == 1; if (from == 0x46add5 || from == 0x46adec) Meant(a + b > 0, G(u32, frame + 0x6c)); }
+void __cdecl SamePlayer(u32* l, u32* r, u32 frame, u32 from) { g_same = 0; if (l[1] != 1 || r[1] != 1) return; if (g_tank) { int a = EntOf(l[0]), b = EntOf(r[0]), h = G(int, E0 + 0xf4), t = TankNo(); if ((a == t && b == h) || (a == h && b == t)) { g_same = 1; return; } }
+    int a = PlayerOf(l[0]), b = PlayerOf(r[0]); if (a < 0 || b < 0) return; g_same = a + b == 1; if (from == 0x46add5 || from == 0x46adec) Meant(a + b > 0, G(u32, frame + 0x6c)); }
 static u32 ObjectOf(u32 n) { u32 a = 0, f = 0x467450; __asm__ volatile("pushl %2\n call *%1\n addl $4,%%esp" : "+a"(a), "+r"(f), "+r"(n) : : "ecx", "edx", "memory", "cc"); return a; }
-u32 __cdecl OtherPlayer(u32 id) { return PlayerOf(id) == 1 ? ObjectOf(0) : 0; }
+u32 __cdecl OtherPlayer(u32 id) { return PlayerOf(id) == 1 ? ObjectOf(0) : g_tank && EntOf(id) == TankNo() && G(u32, E0 + 0xf4) < 0x7ff ? ObjectOf(G(u32, E0 + 0xf4)) : 0; }
 void EqualEntry(); void FieldEntry(); }
 __asm__(".globl _EqualEntry\n_EqualEntry:\n pushl %ecx\n pushal\n pushl 36(%esp)\n pushl %ebp\n pushl %eax\n pushl %ecx\n call _SamePlayer\n addl $16,%esp\n popal\n pushl _g_same\n movl $0x466710,%edx\n call *%edx\n popl %edx\n popl %ecx\n testl %edx,%edx\n je 1f\n movl $1,(%ecx)\n1: ret\n"
     ".globl _FieldEntry\n_FieldEntry:\n pushl %ebx\n pushl %eax\n movl $0x4652d0,%ecx\n call *%ecx\n testl %edx,%edx\n jne 1f\n pushl %eax\n pushl %ebx\n call _OtherPlayer\n addl $4,%esp\n popl %ecx\n xorl %edx,%edx\n testl %eax,%eax\n movl %eax,%ebx\n movl %ecx,%eax\n je 1f\n"
@@ -172,7 +206,13 @@ static void __cdecl hGoal(u32 ref) { // an enemy sent after the player goes for 
     if (act && s && s0 && G(u32, act + 0x77c) == ENT && G(int, s + 4) != G(int, s0 + 4) && Apart((float*)(e + 0xdc), (float*)(E1 + 0xdc)) < Apart((float*)(e + 0xdc), (float*)(ENT + 0xdc))) G(u32, act + 0x77c) = E1; }
 static void __cdecl hShock(u32 ref) { if (!ref && Second() && Apart((float*)(ENT + 0xdc), (float*)(E1 + 0xdc)) < 600.f * 600.f) First(oShock, 1); oShock(ref); } // a blast stuns both when they are close
 static void Script(u32 at, const char* name, void* to, void* old) { if (G(u32, at) < 0x560000 || G(u32, at) > 0x640000 || strcmp(G(char*, at), name)) { Log("script function %s is not at %x", name, at); return; } *(u32*)old = G(u32, at + 4); Poke(at + 4, &to, 4); }
+static const char* Str(u32 id) { return id ? (const char*)(G(u32, 0x8aed00) + 4 + id * 8) : ""; }
+typedef void(__cdecl* Touch)(u32, u32, u32); static Touch oTouch[3];
+template<int N> static void __cdecl hTouch(u32 trig, u32 who, u32 extra) { // these four triggers kill player 1, whoever set them off: player 2 walks past them
+    if (who == E1) { const char* n = Str(G(u16, trig + 0x120)); for (const char* t : { "playerKillTrigger", "cliff_fall_killplayer", "perimeter" }) if (!_stricmp(n, t)) return; }
+    oTouch[N](trig, who, extra); }
 static void HookScripts() {
+    static const Touch mine[3] = { hTouch<0>, hTouch<1>, hTouch<2> }; int k = 0; for (int type : { 4, 5, 7 }) { u32 at = 0x5a573c + type * 0x2c; oTouch[k] = G(Touch, at); Poke(at, &mine[k++], 4); }
     Script(0x5a5fe0, "distance", (void*)hDistance<0>, &oDistance[0]); Script(0x5a5fec, "distancesquared", (void*)hDistance<1>, &oDistance[1]); Script(0x56f078, "istouching", (void*)hTouching, &oTouching);
     Script(0x5709d4, "usebuttonpressed", (void*)hUse, &oUse); Script(0x570ad0, "isthrowinggrenade", (void*)hBusy<0>, &oBusy[0]); Script(0x570adc, "isfiring", (void*)hBusy<1>, &oBusy[1]); Script(0x570ae8, "ismeleeing", (void*)hBusy<2>, &oBusy[2]);
     Script(0x56f120, "dodamage", (void*)hDamage, &oDamage); Script(0x570ce4, "cansee", (void*)hSee, &oSee); Script(0x570ed0, "setgoalentity", (void*)hGoal, &oGoal); Script(0x56f378, "shellshock", (void*)hShock, &oShock); }
@@ -184,15 +224,15 @@ static u32 Dvar(const char* n) { return ((u32(__cdecl*)(const char*))0x431260)(n
 struct Kept { char map[64]; int time, health; float host[3], at[3], look[3]; u8 ps[PSSZ]; }; static std::vector<Kept> g_kept; static bool g_loaded; static const char* const KEPT = "main/coop-saves.dat"; static const u32 KEPTID = 0x31504f43;
 static void ReadKept() { static bool once; if (once) return; once = true; FILE* f = fopen(KEPT, "rb"); if (!f) return; u32 id = 0; static Kept k; if (fread(&id, 4, 1, f) == 1 && id == KEPTID) while (g_kept.size() < 40 && fread(&k, sizeof k, 1, f) == 1) { k.map[63] = 0; g_kept.push_back(k); } fclose(f); }
 static const char* MapName() { u32 v = Dvar("mapname"); return v ? G(char*, v + 8) : ""; }
-static u32 g_hidden; static void KeepIt() {
+static u32 g_hidden, g_hideLink; static void KeepIt() {
     if (!g_joined) return; ReadKept(); static Kept k; memset(&k, 0, sizeof k); u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc); if (!p0 || !p1) return;
     snprintf(k.map, sizeof k.map, "%s", MapName()); k.time = G(int, 0x1c60534); k.health = g_down[1] ? g_maxHealth[1] / 2 : G(int, E1 + 0x13c); memcpy(k.host, (void*)(p0 + 0x14), 12); memcpy(k.at, (void*)(p1 + 0x14), 12); memcpy(k.look, (void*)(p1 + 0xc4), 12); memcpy(k.ps, (void*)p1, PSSZ);
     for (size_t i = 0; i < g_kept.size(); i++) if (!strcmp(g_kept[i].map, k.map) && g_kept[i].time == k.time) { g_kept.erase(g_kept.begin() + i); break; }
     if (g_kept.size() >= 40) g_kept.erase(g_kept.begin()); g_kept.push_back(k);
     if (FILE* f = fopen(KEPT, "wb")) { fwrite(&KEPTID, 4, 1, f); fwrite(g_kept.data(), sizeof(Kept), g_kept.size(), f); fclose(f); } Log("checkpoint in %s at %d: player 2 kept with health %d", k.map, k.time, k.health); }
-extern "C" { u32 keepRet; void __cdecl Keep() { KeepIt(); g_hidden = G(u32, E1 + 0xfc); G(u32, E1 + 0xfc) = 0; } // the game is about to write a save, and refuses one with a second player
-void __cdecl KeepEnd() { G(u32, E1 + 0xfc) = g_hidden; } }
-extern "C" void __cdecl Loaded() { g_loaded = true; }
+extern "C" { u32 keepRet; void __cdecl Keep() { KeepIt(); g_hidden = G(u32, E1 + 0xfc); G(u32, E1 + 0xfc) = 0; if (g_tank) { G(u8, g_tank + 0xa4) = 0; g_hideLink = G(u32, E1 + 0x1c8); G(u32, E1 + 0x1c8) = 0; G(u32, E1 + 0xf4) = 0x7ff; } } // the game is about to write a save, and refuses one with a second player
+void __cdecl KeepEnd() { G(u32, E1 + 0xfc) = g_hidden; if (g_tank) { G(u8, g_tank + 0xa4) = 1; G(u32, E1 + 0x1c8) = g_hideLink; G(u32, E1 + 0xf4) = TankNo(); } } }
+extern "C" void __cdecl Loaded() { g_loaded = true; g_tank = 0; }
 extern "C" { void KeepEntry(); void LoadEntry(); }
 __asm__(".globl _KeepEntry\n_KeepEntry:\n pushal\n call _Keep\n popal\n popl _keepRet\n pushl $1f\n pushl $0x4e3ef0\n ret\n1: pushl _keepRet\n pushal\n call _KeepEnd\n popal\n ret\n.globl _LoadEntry\n_LoadEntry:\n pushal\n call _Loaded\n popal\n pushl $0x4e5460\n ret\n");
 static const Kept* g_back; // what player 2 gets back when they come in
@@ -211,6 +251,7 @@ static void Join(bool all) {
     Log("yaw %.0f", G(float, p0 + 0xc8)); Log("player 2 in: at %.0f %.0f %.0f, model %u from entity %d, linked %d flags %x, entities %d", o[0], o[1], o[2], G(u8, e1 + 0x114), from ? (from - ENT) / ENTSZ : -1, G(u8, e1 + 0xa0), G(u8, e1 + 0xa2), G(int, 0x1c6050c));
     g_joined = true;
 }
+static u32 HostTank();
 static bool Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the guest's game must see itself as player 0
     u32 cl = SVCL(1); CallA(0x44b0c0, cl);
     int* list = (int*)0x8224a4; int n = G(int, 0x8224a0); u32 e0 = ENT;
@@ -224,7 +265,10 @@ static bool Snapshot2() { // the guest's snapshot, with the players' numbers swa
         u32 e = ENT + list[i] * ENTSZ; if (i == 0 && hostIn) { e = e0; G(u16, e + 8) = 1; }
         ((void(__cdecl*)(u32))0x407af0)(e); if (e == e0) G(u16, e + 8) = 0;
     }
-    Bytes ents; ents.swap(g_snap); u16 own = G(u16, 0x74a982); G(u16, 0x74a982) = G(u16, 0x74a980); ((void(__cdecl*)())0x4078b0)(); G(u16, 0x74a982) = own; g_inSnap = false; Bytes msg(buf, buf + m.cur);
+    Bytes ents; ents.swap(g_snap); u16 own = G(u16, 0x74a982); G(u16, 0x74a982) = G(u16, 0x74a980);
+    u32 ht = g_tank ? HostTank() : 0; u16 *a = (u16*)(0x74a980 + (ht ? (ht - ENT) / ENTSZ * 2 : 0)), *b = (u16*)(0x74a980 + (ht ? (g_tank - ENT) / ENTSZ * 2 : 0)); // the guest looks out of the tank model that the host looks out of, and sees the host's from outside
+    u32 none = 0, &ta = ht ? G(u32, ht + 0x1f4) : none, &tb = ht ? G(u32, g_tank + 0x1f4) : none; // a model goes with its entity's animations
+    std::swap(*a, *b); std::swap(ta, tb); ((void(__cdecl*)())0x4078b0)(); std::swap(*a, *b); std::swap(ta, tb); G(u16, 0x74a982) = own; g_inSnap = false; Bytes msg(buf, buf + m.cur);
     static FILE* df = getenv("COOP_DUMP") ? fopen(getenv("COOP_DUMP"), "wb") : 0; // measuring only: the frames for tests/frametest.cpp
     if (df) { u32 h[4] = { 0x504d5544, G(u32, 0x1c60534), (u32)m.cur, (u32)n }, k = ents.size(), l = g_snap.size(); fwrite(h, 1, 16, df); fwrite(buf, 1, m.cur, df); fwrite(&k, 1, 4, df); fwrite(ents.data(), 1, k, df); fwrite(&l, 1, 4, df); fwrite(g_snap.data(), 1, l, df); }
     if (!FrameFromDemo(msg, ents, n, g_snap, g_frame)) { Log("a frame does not parse"); return false; }
@@ -296,7 +340,6 @@ static void Animate() { // each server frame
         if (still) Advance(t, 0.05f); a.at = TimeOf(t, g_pose[q]);
     }
 }
-static const char* Str(u32 id) { return id ? (const char*)(G(u32, 0x8aed00) + id * 8 + 4) : ""; }
 static void Hands(int n) { // the body holds the weapon the player holds
     u32 e = ENT + n * ENTSZ, p = G(u32, e + 0xfc); if (!p || !G(u8, e + 0x114)) return; int w = G(int, p + 0xb0), want = 0, slot = -1; bool changed = false;
     if (const char* m = w ? G(const char*, G(u32, 0x1c64548 + w * 4) + 0x1b4) : 0) if (*m) for (int i = 1; i < 256 && !want; i++) if (!_stricmp(Str(G(u16, 0x81545a + i * 2)), m)) want = i;
@@ -352,7 +395,7 @@ extern "C" void SnapEntry(); // edi = client_t
 __asm__(".globl _SnapEntry\n_SnapEntry:\n pushal\n pushl %edi\n call _SnapHook\n addl $4,%esp\n popal\n ret\n");
 
 static void __cdecl hConnect(int n) {
-    auto f = (u32(__cdecl*)(int))0x4e8f40; f(n); f(1); G(u16, ENT + ENTSZ + 0x118) = 0; /* scripts expect one entity of class "player" */ G(u32, SVCL(1) + 0x2440) = ENT + ENTSZ; g_joined = false; g_down[0] = g_down[1] = false; if (g_streaming) { g_streaming = false; g_restarts++; g_cap.clear(); } Log("both players connected, storage %x", G(u32, 0x1c60500));
+    g_tank = 0; auto f = (u32(__cdecl*)(int))0x4e8f40; f(n); f(1); G(u16, ENT + ENTSZ + 0x118) = 0; /* scripts expect one entity of class "player" */ G(u32, SVCL(1) + 0x2440) = ENT + ENTSZ; g_joined = false; g_down[0] = g_down[1] = false; if (g_streaming) { g_streaming = false; g_restarts++; g_cap.clear(); } Log("both players connected, storage %x", G(u32, 0x1c60500));
 }
 static void __cdecl hSpawn(u32 ent) { auto f = (void(__cdecl*)(u32))0x4e9010; f(ent); G(u32, G(u32, 0x1c60500) + GCLSZ + 0x85c0) = 2; f(ENT + ENTSZ); G(u16, ENT + ENTSZ + 0x118) = 0; Log("both players spawned"); }
 static void __cdecl hFrame(int a, int b) { // a loaded save brings back only player 1's data: player 2 is made again before the first frame
