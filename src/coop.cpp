@@ -465,15 +465,26 @@ static std::string Value(u32 v) { char b[32]; int t = G(u8, v + 6); if (t == 7) 
 static void SetValue(const char* n, const char* to) { u32 v = Dvar(n);
     if (!v) { ((u32(__cdecl*)(const char*, int, int, const char*, int, int))0x431d00)(n, 7, 0x4000, to, 0, 0); return; }
     u32 f = 0x432c10; __asm__ volatile("pushl $2\n pushl %1\n call *%0\n addl $8,%%esp" : "+a"(f) : "d"(to), "S"(v) : "ecx", "memory", "cc"); }
+// The name and rank of the friend a player aims at. The game keeps one pair for everybody (config strings 11 and 12); here each player has their own.
+static std::string g_aim[2], g_aimSent[2]; static bool g_aimFresh; extern "C" { u32 g_aimOf; void AimEntry(); } // the guest's pair, on both sides
+__asm__(".globl _AimEntry\n_AimEntry:\n movl %eax, _g_aimOf\n movl $0x534aa0, %ecx\n jmp *%ecx\n");
+static void __cdecl AimSet(int i, const char* s) { if (g_aimOf == E1) g_aim[i - 11] = s ? s : ""; else ((void(__cdecl*)(int, const char*))0x448b80)(i, s); }
+static void __cdecl AimDraw() { // guest: the host's pair came with the mission's config strings, ours goes in its place
+    if (g_aim[0].empty()) return; char num[4]; const char* v[2] = { num, 0 }; u32 kept[3] = { G(u32, 0x6c0280), G(u32, 0x6bb684), G(u32, 0x6bb688) };
+    for (int i = 0; i < 2; i++) { u32 id = G(u16, 0x620506 + i * 2); if (g_aim[i] == (id ? (char*)(G(u32, 0x8aed00) + 4 + id * 8) : "")) continue;
+        sprintf(num, "%d", 11 + i); v[1] = g_aim[i].c_str(); G(u32, 0x6c0280) = 3; G(u32, 0x6bb684) = (u32)v[0]; G(u32, 0x6bb688) = (u32)v[1]; ((void(__cdecl*)())0x401520)(); }
+    G(u32, 0x6c0280) = kept[0]; G(u32, 0x6bb684) = kept[1]; G(u32, 0x6bb688) = kept[2]; ((void(__cdecl*)())0x4bf8b0)(); }
 static void TakeValue(const Bytes& b) { // guest: in its place among the world frames, so it shows when the host saw it
     if (b.empty() || b.back()) return; const char* n = (char*)&b[0]; size_t l = strlen(n) + 1; if (l >= b.size()) return;
+    if (!strcmp(n, "aim0") || !strcmp(n, "aim1")) { g_aim[n[3] - '0'] = n + l; return; }
     for (int i = 0; i < SHARED; i++) if (!strcmp(n, kShared[i])) { if (u32 v = Dvar(n)) if (!g_hasValue[i]) { g_hasValue[i] = true; g_value[i] = Value(v); } SetValue(n, n + l); }
 }
 static void Values(bool link) { // link: a new one has begun
-    static DWORD at; if (g_host) { if (link) for (bool& h : g_hasValue) h = false; if (!NetUp() || (!link && GetTickCount() - at < 25)) return; at = GetTickCount();
+    static DWORD at; if (g_host) { if (link) { for (bool& h : g_hasValue) h = false; g_aimFresh = true; } if (!NetUp() || (!link && GetTickCount() - at < 25)) return; at = GetTickCount();
         for (int i = 0; i < SHARED; i++) if (u32 v = Dvar(kShared[i])) { std::string now = Value(v); if (g_hasValue[i] && g_value[i] == now) continue; g_hasValue[i] = true; g_value[i] = now;
             Bytes b(kShared[i], kShared[i] + strlen(kShared[i]) + 1); b.insert(b.end(), now.c_str(), now.c_str() + now.size() + 1); NetSendReliable('V', b); }
-        return; }
+        for (int i = 0; i < 2; i++) if (g_aimFresh || g_aimSent[i] != g_aim[i]) { g_aimSent[i] = g_aim[i]; char n[] = "aim0"; n[3] += i; Bytes b(n, n + 5); b.insert(b.end(), g_aim[i].c_str(), g_aim[i].c_str() + g_aim[i].size() + 1); NetSendReliable('V', b); }
+        g_aimFresh = false; return; }
     if (!NetUp()) for (int i = 0; i < SHARED; i++) if (g_hasValue[i]) { g_hasValue[i] = false; SetValue(kShared[i], g_value[i].c_str()); }
 }
 bool CoopRead(void* p, int n, int h, int* got) {
@@ -558,14 +569,14 @@ static void Start(bool host, const char* join, bool menu) { // for the rest of t
     static u32 zero = 0; if (g_guest) Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     for (u32 c : { 0x44ab8c, 0x40fa2f, 0x40f8fe }) HookCall(c, (void*)hFullMenu);
     if (g_guest) for (u32 c : { 0x446f20, 0x446f60, 0x446fa0, 0x446fb0, 0x447190, 0x446a90 }) Poke(c, "\xc3", 1); // restart, load, next mission: only the host does these
-    if (g_guest) { HookCall(0x40f94c, (void*)DrawEntry); HookCall(0x40fe9b, (void*)DrawEntry); HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); Imm(0x4a6efb, 0x57f608, (u32)"scr_blu2"); }
+    if (g_guest) { HookCall(0x40f94c, (void*)DrawEntry); HookCall(0x40fe9b, (void*)DrawEntry); HookCall(0x4bfabe, (void*)AimDraw); HookCall(0x4ba213, (void*)hPredict); Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo); Imm(0x4a6b12, 0x57f6ec, (u32)"s2"); Imm(0x4a710f, 0x57f56c, (u32)"offhan2"); Imm(0x4a6efb, 0x57f608, (u32)"scr_blu2"); }
     if (g_host) {
         u32 st = (u32)VirtualAlloc(0, GCLSZ * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
-        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
+        HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x534d8f, (void*)AimEntry); for (u32 a : { 0x534af8, 0x534b55, 0x534b9f, 0x534bd1, 0x534be4, 0x534bf7, 0x534c32, 0x534c53, 0x534c71 }) HookCall(a, (void*)AimSet); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
         for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
         HookCall(0x4e40a9, (void*)KeepEntry); HookCall(0x4da55a, (void*)LoadEntry);
