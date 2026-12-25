@@ -32,12 +32,60 @@ bool CoopWrite(const void* p, int n, int h) { // true: taken, nothing goes to di
 }
 static bool g_streaming, g_joined;
 static void CopyModel(u32 to, u32 from) { G(u8, to + 0x114) = G(u8, from + 0x114); G(u8, to + 0x115) = G(u8, from + 0x115); memcpy((void*)(to + 0x1d4), (void*)(from + 0x1d4), 0x16); CallA(0x4d6110, to); }
+// ---- where the guest stands: beside the host's player, on the same truck or boat when the mission has put the host on one
+static const u32 E0 = ENT, E1 = ENT + ENTSZ, SOLID = 0x810011;
+struct Tr { float frac; u8 rest[0x7c]; bool in() const { return rest[0x1e] || rest[0x1f]; } }; // starts inside something
+static void Trace(Tr& r, const float* from, const float* to) {
+    static float lo[3] = { -15, -15, 0 }, hi[3] = { 15, 15, 60 }; memset(&r, 0, sizeof r); int was = G(int, E1 + 0xc0); G(int, E1 + 0xc0) = 0; // the guest is not in the way
+    ((void(__cdecl*)(Tr*, const float*, float*, float*, const float*, int, int))G(u32, 0x5a9190 + 12))(&r, from, lo, hi, to, 0, SOLID); G(int, E1 + 0xc0) = was;
+}
+static float NearestActor(const float* o) { // distance to the nearest soldier, at most 60
+    float best = 60; for (int i = 2; i < G(int, 0x1c6050c); i++) { u32 e = ENT + i * ENTSZ; if (!G(u8, e + 0xa4) || G(u8, e) != 9 || fabsf(G(float, e + 0xe4) - o[2]) > 70) continue;
+        float d = hypotf(G(float, e + 0xdc) - o[0], G(float, e + 0xe0) - o[1]); if (d < best) best = d; }
+    return best;
+}
+static bool Spot(bool riding, float* out) { // riding: the best place there is; on foot: only free ground the host could walk to
+    static const float turn[8] = { 0, 45, -45, 90, -90, 135, -135, 180 }; u32 p0 = G(u32, E0 + 0xfc); float* h = (float*)(p0 + 0x14); float score = -1e9f;
+    for (float r = 45; r < (riding ? 50 : 140); r += 40) {
+        for (int i = 0; i < 8; i++) {
+            float a = (G(float, p0 + 0xc8) + turn[i]) * 0.0174533f; float up[3] = { h[0], h[1], h[2] + 18 }, o[3] = { h[0] + r * cosf(a), h[1] + r * sinf(a), h[2] + 18 }; Tr t; Trace(t, up, o);
+            bool clear = !t.in() && t.frac >= 1; float dn[3] = { o[0], o[1], o[2] - 78 }; Tr g; Trace(g, o, dn); bool floor = !g.in() && g.frac < 1; float z = floor ? o[2] - 78 * g.frac + 0.25f : h[2] + 4;
+            if (riding && fabsf(z - h[2]) > 20) z = h[2] + 4;
+            if (!riding && (!clear || !floor)) continue;
+            float s = NearestActor(o) - i * 2 + (clear ? 30 : 0) - r * 0.2f; if (s > score) { score = s; out[0] = o[0]; out[1] = o[1]; out[2] = z; }
+        }
+    }
+    return score > -1e9f;
+}
+static void Look() { u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc); // the same way as the host
+    for (int i = 0; i < 3; i++) G(int, p1 + 0x54 + i * 4) = ((int)(G(float, p0 + 0xc4 + i * 4) * 65536 / 360) - G(int, p1 + 0x85d0 + i * 4)) & 0xffff; }
+static bool g_place; // the guest still needs a place on foot
+static void Place() { float o[3]; g_place = !Spot(false, o); if (g_place) memcpy(o, (void*)(G(u32, E0 + 0xfc) + 0x14), 12); CallA(0x4e8890, E1, (u32)o); static int n; if (!g_place || n++ % 100 == 0) Log("guest %s at %.0f %.0f %.0f", g_place ? "waits for free ground" : "placed", o[0], o[1], o[2]); }
+static int LinkTo(u32 ent, u32 parent, u32 tag) { int r; __asm__ volatile("pushl %3\n pushl %2\n call *%4\n addl $8,%%esp" : "=a"(r) : "b"(ent), "S"(parent), "D"(tag), "a"(0x4d6540) : "ecx", "edx", "memory", "cc"); return r; }
+static float g_seat[3]; // the guest's place on the ride, along the axes of the point the host is attached to
+static void RideAxis(u32 ent, float* m) { __asm__ volatile("pushl %1\n call *%2\n addl $4,%%esp" : "+a"(ent) : "S"(m), "D"(0x4d6ad0) : "ecx", "edx", "memory", "cc"); } // three axes, then the place
+static void __cdecl hRide(u32 ent) { // the game puts an attached player exactly on the point
+    ((void(__cdecl*)(u32))0x4d6ec0)(ent); if (ent != E1) return;
+    float m[12]; RideAxis(ent, m); for (int i = 0; i < 3; i++) { float d = m[i] * g_seat[0] + m[3 + i] * g_seat[1] + m[6 + i] * g_seat[2]; G(float, ent + 0x20 + i * 4) += d; G(float, ent + 0xdc + i * 4) += d; }
+}
+static void Follow() { // each server frame
+    u32 p0 = G(u32, E0 + 0xfc), p1 = G(u32, E1 + 0xfc), l0 = G(u32, E0 + 0x1c8), l1 = G(u32, E1 + 0x1c8); static float last[3]; float* h = (float*)(p0 + 0x14);
+    bool jump = hypotf(h[0] - last[0], h[1] - last[1]) + fabsf(h[2] - last[2]) > 250; memcpy(last, h, 12);
+    if (l0) { static u32 failed;
+        if ((!l1 || G(u32, l1) != G(u32, l0) || G(u16, l1 + 8) != G(u16, l0 + 8)) && failed != G(u32, l0)) {
+            float o[3]; Spot(true, o); CallA(0x4e8890, E1, (u32)o); if (!l1) Look(); g_place = false;
+            G(float, p1 + 0x8694) = G(float, p0 + 0x8694); G(u8, p1 + 0x8698) = G(u8, p0 + 0x8698); G(u32, p1 + 0xc) = (G(u32, p1 + 0xc) & 0xefffffff) | (G(u32, p0 + 0xc) & 0x10000000);
+            u32 par = G(u32, l0); if (LinkTo(E1, par, G(u16, l0 + 8))) { ((void(__cdecl*)(u32, int))0x4d6ca0)(E1, 0); failed = 0; float m[12]; RideAxis(E1, m); for (int i = 0; i < 3; i++) g_seat[i] = m[i * 3] * (o[0] - h[0]) + m[i * 3 + 1] * (o[1] - h[1]) + m[i * 3 + 2] * (o[2] - h[2]); } else failed = par;
+            Log("guest %s entity %d, beside the host by %.0f %.0f %.0f", failed ? "cannot ride" : "rides", (par - ENT) / ENTSZ, o[0] - h[0], o[1] - h[1], o[2] - h[2]);
+        }
+        return; }
+    if (l1) { CallA(0x4d6720, E1); G(u32, p1 + 0xc) &= 0xefffffff; Log("the host got off"); Place(); Look(); }
+    else if (jump) { Place(); Look(); } // the mission moved the host
+    else if (g_place) Place();
+}
 static void Join(bool all) {
-    u32 e0 = ENT, e1 = ENT + ENTSZ, p0 = G(u32, e0 + 0xfc), p1 = G(u32, e1 + 0xfc);
-    if (all) memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; // same weapons and stance as the host's player
-    float o[3]; memcpy(o, (void*)(p0 + 0x14), 12); const char* s = getenv("COOP_OFFSET"); float fw = 45, le = 0; if (s) sscanf(s, "%f,%f", &fw, &le); float yaw = G(float, p0 + 0xc8) * 0.0174533f, c = cosf(yaw), n = sinf(yaw); o[0] += fw * c - le * n; o[1] += fw * n + le * c; o[2] += 4;
-    CallA(0x4e8890, e1, (u32)o);
-    for (int i = 0; i < 3; i++) G(int, p1 + 0x54 + i * 4) = ((int)(G(float, p0 + 0xc4 + i * 4) * 65536 / 360) - G(int, p1 + 0x85d0 + i * 4)) & 0xffff; // looking the same way
+    u32 e0 = E0, e1 = E1, p0 = G(u32, e0 + 0xfc), p1 = G(u32, e1 + 0xfc); float* o = (float*)(p0 + 0x14);
+    if (all) { memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; Look(); g_place = true; } // same weapons and stance as the host's player
     float best = 1e18f; u32 from = 0;
     for (int i = 2; i < G(int, 0x1c6050c); i++) { u32 e = ENT + i * ENTSZ; if (!G(u8, e + 0xa4) || G(u8, e) != 9 || !G(u8, e + 0x114)) continue;
         float dx = G(float, e + 0xdc) - o[0], dy = G(float, e + 0xe0) - o[1], d = dx * dx + dy * dy; if (d < best) { best = d; from = e; } }
@@ -66,7 +114,7 @@ static bool Snapshot2() { // the guest's snapshot, with the players' numbers swa
 }
 static void GuestInputs() { // each server frame, before the snapshots
     if (!g_joined) return;
-    static u32 n; u8 c[48]; while (NetNextInput(c)) { memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); n++; }
+    Follow(); static u32 n; u8 c[48]; while (NetNextInput(c)) { memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); n++; }
     static bool stick = getenv("COOP_STICK"); // measuring only: the guest stays above the host and neither can die
     if (stick) { float o[3]; memcpy(o, (void*)(G(u32, 0x1c60500) + 0x14), 12); o[2] += 80; CallA(0x4e8890, ENT + ENTSZ, (u32)o); G(u32, ENT + 0x128) |= 1; G(u32, ENT + ENTSZ + 0x128) |= 1; }
     static u32 k; if (++k % 40 == 0) { u32 p0 = G(u32, 0x1c60500), p1 = p0 + GCLSZ; Log("players: 1 at %.0f %.0f %.0f  2 at %.0f %.0f %.0f, %u guest inputs", G(float, p0 + 0x14), G(float, p0 + 0x18), G(float, p0 + 0x1c), G(float, p1 + 0x14), G(float, p1 + 0x18), G(float, p1 + 0x1c), n); }
@@ -131,7 +179,7 @@ void CoopInit() {
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
-        HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn);
+        HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide);
         HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         Poke(0x44a230, "\x33\xc0\xa3\xdc\x59\x82\x00\xa2\xe0\x59\x82\x00\xc3", 13); // no saves with two players
     }
