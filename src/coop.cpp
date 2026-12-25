@@ -131,13 +131,52 @@ template <int I> static void HookBoth() {
         HookBoth<I + 1>(); } }
 // The scripts know one player, level.player. In their comparisons the guest is that player too, and a field the guest does not have is read from player 1.
 static int PlayerOf(u32 id) { u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8); return (k & 0x1f) == 0x15 && !(k >> 8) && G(u16, o + 6) < 2 ? G(u16, o + 6) : -1; } // a script object: which player, or -1
+static u32 Where() { return *G(u32*, 0xa0188c); } // the place in the script that called the engine
+static int g_meant, g_meantAt; static u32 g_meantIn; static void Meant(int n, u32 in = Where()) { g_meant = n; g_meantAt = G(int, 0x1c60534); g_meantIn = in; } // whom the script's last test of "the player" was true for
 extern "C" { u32 g_same;
-void __cdecl SamePlayer(u32* l, u32* r) { g_same = l[1] == 1 && r[1] == 1 && PlayerOf(l[0]) + PlayerOf(r[0]) == 1 && PlayerOf(l[0]) >= 0 && PlayerOf(r[0]) >= 0; }
-u32 __cdecl OtherPlayer(u32 id) { if (PlayerOf(id) != 1) return 0; u32 a = 0, f = 0x467450; __asm__ volatile("pushl $0\n call *%1\n addl $4,%%esp" : "+a"(a), "+r"(f) : : "ecx", "edx", "memory", "cc"); return a; }
+void __cdecl SamePlayer(u32* l, u32* r, u32 frame, u32 from) { g_same = 0; if (l[1] != 1 || r[1] != 1) return; int a = PlayerOf(l[0]), b = PlayerOf(r[0]); if (a < 0 || b < 0) return; g_same = a + b == 1; if (from == 0x46add5 || from == 0x46adec) Meant(a + b > 0, G(u32, frame + 0x6c)); }
+static u32 ObjectOf(u32 n) { u32 a = 0, f = 0x467450; __asm__ volatile("pushl %2\n call *%1\n addl $4,%%esp" : "+a"(a), "+r"(f), "+r"(n) : : "ecx", "edx", "memory", "cc"); return a; }
+u32 __cdecl OtherPlayer(u32 id) { return PlayerOf(id) == 1 ? ObjectOf(0) : 0; }
 void EqualEntry(); void FieldEntry(); }
-__asm__(".globl _EqualEntry\n_EqualEntry:\n pushl %ecx\n pushal\n pushl %eax\n pushl %ecx\n call _SamePlayer\n addl $8,%esp\n popal\n pushl _g_same\n movl $0x466710,%edx\n call *%edx\n popl %edx\n popl %ecx\n testl %edx,%edx\n je 1f\n movl $1,(%ecx)\n1: ret\n"
+__asm__(".globl _EqualEntry\n_EqualEntry:\n pushl %ecx\n pushal\n pushl 36(%esp)\n pushl %ebp\n pushl %eax\n pushl %ecx\n call _SamePlayer\n addl $16,%esp\n popal\n pushl _g_same\n movl $0x466710,%edx\n call *%edx\n popl %edx\n popl %ecx\n testl %edx,%edx\n je 1f\n movl $1,(%ecx)\n1: ret\n"
     ".globl _FieldEntry\n_FieldEntry:\n pushl %ebx\n pushl %eax\n movl $0x4652d0,%ecx\n call *%ecx\n testl %edx,%edx\n jne 1f\n pushl %eax\n pushl %ebx\n call _OtherPlayer\n addl $4,%esp\n popl %ecx\n xorl %edx,%edx\n testl %eax,%eax\n movl %eax,%ebx\n movl %ecx,%eax\n je 1f\n"
     " movl (%esp),%eax\n movl $0x4652d0,%ecx\n call *%ecx\n1: leal 4(%esp),%esp\n popl %ebx\n ret\n");
+// Tests of "the player" in the scripts: either player will do.
+static bool Second() { return g_joined && !g_down[1]; }
+static float Apart(const float* a, const float* b) { float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return x * x + y * y + z * z; }
+static int First(Method m, u32 ref) { u32 top = G(u32, 0xa01890), out = G(u32, 0xa01898); KeepArgs(true); m(ref); KeepArgs(false); int v = G(int, G(u32, 0xa01890)); G(u32, 0xa01890) = top; G(u32, 0xa01898) = out; return v; } // the answer for the guest, with the arguments kept
+static void Yes() { G(int, G(u32, 0xa01890)) = 1; }
+typedef void(__cdecl* Function)(); static Function oDistance[2]; static Method oTouching, oUse, oBusy[3], oDamage, oGoal, oShock, oSee;
+template <int I> static void __cdecl hDistance() { // to the nearer player
+    u32 top = G(u32, 0xa01890); float near2 = -1; const float *a, *b, *me = (float*)(ENT + 0xdc), *guest = (float*)(E1 + 0xdc);
+    if (Second() && G(u32, top + 4) == 4 && G(u32, top - 4) == 4) { a = G(float*, top); b = G(float*, top - 8); bool x = !memcmp(a, me, 12), y = !memcmp(b, me, 12);
+        if (x != y) { const float* o = x ? b : a; float d = Apart(o, guest); Meant(d < Apart(o, me)); if (g_meant) near2 = d; } }
+    oDistance[I](); if (near2 >= 0) G(float, G(u32, 0xa01890)) = I ? near2 : sqrtf(near2); }
+static bool Swapped(Method m, u32 ref) { u32 arg = G(u32, 0xa01890), was = G(u32, arg); if (!Second() || G(u32, arg + 4) != 1 || PlayerOf(was)) return false; G(u32, arg) = ObjectOf(1); bool yes = First(m, ref); G(u32, arg) = was; return yes; } // asked about the player: the answer for the guest
+static void __cdecl hTouching(u32 ref) {
+    u32 arg = G(u32, 0xa01890); bool mine = !ref || (G(u32, arg + 4) == 1 && !PlayerOf(G(u32, arg))), second = ref ? Swapped(oTouching, ref) : Second() && First(oTouching, 1);
+    oTouching(ref); if (!mine) return; bool first = G(int, G(u32, 0xa01890)); if (first || second) Meant(!first); if (second) Yes(); }
+static void __cdecl hSee(u32 ref) { bool second = Swapped(oSee, ref); oSee(ref); if (second) Yes(); }
+static void __cdecl hUse(u32 ref) { bool second = !ref && Second() && First(oUse, 1); oUse(ref); if (second) Yes(); }
+template <int I> static void __cdecl hBusy(u32 ref) { // only checkpoints ask this: they wait until both players are ready and together
+    bool busy = !ref && g_joined && (g_down[0] || g_down[1] || Apart((float*)(ENT + 0xdc), (float*)(E1 + 0xdc)) > 2000.f * 2000.f || First(oBusy[I], 1)); oBusy[I](ref); if (busy) Yes(); }
+static void __cdecl hDamage(u32 ref) { // the script hurts the player its last test was about
+    if (ref || !Second() || !g_meant || g_meantAt != G(int, 0x1c60534) || Where() - g_meantIn > 400) { oDamage(ref); return; }
+    int &h = G(int, E1 + 0x13c), h0 = G(int, ENT + 0x13c); u32 top = G(u32, 0xa01890); float n = G(u32, top + 4) == 6 ? (float)G(int, top) : G(float, top);
+    if (h0 > 0 && n >= h0) h = 1; // meant to kill: the scripts count from player 1's health
+    oDamage(1); }
+static void __cdecl hGoal(u32 ref) { // an enemy sent after the player goes for the nearer one
+    oGoal(ref); if (ref >> 16 || !Second()) return; u32 e = ENT + ref * ENTSZ, act = G(u32, e + 0x100), s = G(u32, e + 0x104), s0 = G(u32, ENT + 0x104);
+    if (act && s && s0 && G(u32, act + 0x77c) == ENT && G(int, s + 4) != G(int, s0 + 4) && Apart((float*)(e + 0xdc), (float*)(E1 + 0xdc)) < Apart((float*)(e + 0xdc), (float*)(ENT + 0xdc))) G(u32, act + 0x77c) = E1; }
+static void __cdecl hShock(u32 ref) { if (!ref && Second() && Apart((float*)(ENT + 0xdc), (float*)(E1 + 0xdc)) < 600.f * 600.f) First(oShock, 1); oShock(ref); } // a blast stuns both when they are close
+static void Script(u32 at, const char* name, void* to, void* old) { if (G(u32, at) < 0x560000 || G(u32, at) > 0x640000 || strcmp(G(char*, at), name)) { Log("script function %s is not at %x", name, at); return; } *(u32*)old = G(u32, at + 4); Poke(at + 4, &to, 4); }
+static void HookScripts() {
+    Script(0x5a5fe0, "distance", (void*)hDistance<0>, &oDistance[0]); Script(0x5a5fec, "distancesquared", (void*)hDistance<1>, &oDistance[1]); Script(0x56f078, "istouching", (void*)hTouching, &oTouching);
+    Script(0x5709d4, "usebuttonpressed", (void*)hUse, &oUse); Script(0x570ad0, "isthrowinggrenade", (void*)hBusy<0>, &oBusy[0]); Script(0x570adc, "isfiring", (void*)hBusy<1>, &oBusy[1]); Script(0x570ae8, "ismeleeing", (void*)hBusy<2>, &oBusy[2]);
+    Script(0x56f120, "dodamage", (void*)hDamage, &oDamage); Script(0x570ce4, "cansee", (void*)hSee, &oSee); Script(0x570ed0, "setgoalentity", (void*)hGoal, &oGoal); Script(0x56f378, "shellshock", (void*)hShock, &oShock); }
+extern "C" { void StepEntry(); u32 __cdecl StepGuest() { return g_joined && G(u32, E1 + 0xfc) && G(u32, E1 + 0x104) ? E1 : 0; } }
+__asm__(".globl _StepEntry\n_StepEntry:\n movl $0x4e8180,%edx\n call *%edx\n call _StepGuest\n testl %eax,%eax\n je 1f\n movl $0x4e8180,%edx\n call *%edx\n1: ret\n"); // the step that sets off triggers and tells the enemies where a player is: the game does it for player 1 only
+static void Sentients() { u32 a = G(u32, ENT + 0x104), b = G(u32, E1 + 0x104); if (a && b) { G(int, b + 8) = G(int, a + 8); G(u8, b + 0xc) = G(u8, a + 0xc); } } // how much the enemies want to shoot the player, set by difficulty and scripts
 static void Join(bool all) {
     u32 e0 = E0, e1 = E1, p0 = G(u32, e0 + 0xfc), p1 = G(u32, e1 + 0xfc); float* o = (float*)(p0 + 0x14);
     if (all) { memcpy((void*)p1, (void*)p0, PSSZ); G(u32, p1 + 0xa8) = 1; Look(); g_place = true; if (g_restarts) { Tell("time_slow 0 1 1"); Tell("snd_fade 1 0"); Tell("clear_blur"); Tell("closedeadscreen"); } /* the guest's game still shows the failed mission */ for (int i = 0; i < 2; i++) { g_down[i] = false; g_maxHealth[i] = G(int, ENT + i * ENTSZ + 0x13c); } Log("health %d %d", g_maxHealth[0], g_maxHealth[1]); } // same weapons and stance as the host's player
@@ -270,7 +309,7 @@ static void Smooth(int k) { auto& a = g_track[k]; u32 e = ENT + k * ENTSZ; if (G
 }
 static void GuestInputs() { // each server frame, before the snapshots
     if (!g_joined) return;
-    Follow(); Downed(); static u32 n, old; u8 c[48];
+    Follow(); Downed(); Sentients(); static u32 n, old; u8 c[48];
     while (NetNextInput(c)) { if (*(int*)c - G(int, 0x1c60534) > 300) { if (old++ % 100 == 0) Log("a command from before the restart left out"); continue; } // it would make the game ignore all newer ones
         memcpy((void*)(SVCL(1) + 0x2410), c, 48); CallA(0x4e7ee0, 1); Sample(1); n++; }
     Sample(0); Share(); Hands(0); Hands(1); Animate(); Smooth(0); Smooth(1); // last: a command writes the player's own angles and place into the body
@@ -360,8 +399,8 @@ void CoopInit() {
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
         HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
         HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
-        oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>();
-        for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry);
+        oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
+        for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
         Poke(0x44a230, "\x33\xc0\xa3\xdc\x59\x82\x00\xa2\xe0\x59\x82\x00\xc3", 13); // no saves with two players
     }
     HookExit(); NetStart(g_host); Log("role %s", r);
