@@ -9,9 +9,11 @@ cp -n "$G"/*.exe "$G"/*.dll "$G"/localization.txt "$G"/version.inf "$G"/*.bmp "$
 ln -sfn "$G/miles" "$r/game/miles"; for f in "$G"/main/*.iwd; do ln -sf "$f" "$r/game/main/"; done
 [ -f "$root/build/d3d9.dll" ] && cp "$root/build/d3d9.dll" "$r/game/d3d9.dll"
 export STEAM_COMPAT_DATA_PATH="$r/prefix" STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam" SteamAppId=2630 SteamGameId=2630 PROTON_LOG=${PROTON_LOG:-0} PROTON_LOG_DIR="$r"
-export WINEDLLOVERRIDES="d3d9=n,b;winemenubuilder.exe=d" PULSE_SINK=cod2coop-none
+export WINEDLLOVERRIDES="d3d9=n,b;winemenubuilder.exe=d"
 cd "$r/game" || exit 1
 mkdir -p main/players/coop; printf coop > main/players/active.txt; [ -f main/players/coop/config.cfg ] || printf 'seta com_introPlayed "1"\nseta com_recommendedSet "1"\nseta r_fullscreen "0"\nseta r_mode "1280x720"\nseta com_maxfps "60"\n' > main/players/coop/config.cfg
+# test runs are silent; COOP_SOUND=1 turns the sound on
+if [ -z "$COOP_SOUND" ]; then sed -i '/snd_volume/d' main/players/coop/config.cfg; echo 'seta snd_volume "0"' >> main/players/coop/config.cfg; set -- +set snd_volume 0 "$@"; else sed -i '/snd_volume/d' main/players/coop/config.cfg; fi
 rm -f coop.log main/console.log __CoD2SP_s # the last one is the "did not close properly" marker, which opens a dialog
 if [ -n "$VIDEO" ]; then # raw frames go through a pipe to ffmpeg
 	rm -f video.raw; mkfifo video.raw; export COOP_VIDEO=video.raw

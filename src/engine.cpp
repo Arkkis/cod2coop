@@ -15,7 +15,7 @@ void Log(const char* f, ...); bool Poke(u32 a, const void* p, int n); void* Hook
 
 void Cmd(const char* s) { char b[1024]; snprintf(b, sizeof b, "%s\n", s); ((void(__cdecl*)(int, const char*))0x41b0a0)(2, b); }
 
-bool CoopWrite(const void* p, int n, int h); bool CoopRead(void* p, int n, int h, int* got); void CoopFrame(); void CoopInit();
+bool CoopWrite(const void* p, int n, int h); bool CoopRead(void* p, int n, int h, int* got); void CoopFrame(); void CoopInit(); void CoopKill(int n);
 // ---- demo writes: measure per frame
 typedef int(__cdecl* FileIO)(void*, int, int);
 static FileIO oWrite, oRead;
@@ -44,6 +44,7 @@ static void Script() {
         if (!*l) continue; Log("script: %s", l);
         if (!strncmp(l, "wait ", 5)) { g_wait = GetTickCount() + atoi(l + 5); return; }
         if (!strcmp(l, "until level")) { g_untilLevel = true; return; }
+        if (!strncmp(l, "coopkill ", 9)) { CoopKill(atoi(l + 9)); continue; }
         if (!strcmp(l, "quitnow")) { Cmd("quit"); return; }
         Cmd(l);
     }
