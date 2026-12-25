@@ -7,9 +7,9 @@ PROTON="${PROTON:-$HOME/.steam/steam/compatibilitytools.d/GE-Proton11-1/proton}"
 r="$root/sandbox/$name"; mkdir -p "$r/game/main" "$r/prefix"
 cp -n "$G"/*.exe "$G"/*.dll "$G"/localization.txt "$G"/version.inf "$G"/*.bmp "$r/game/" 2>/dev/null
 ln -sfn "$G/miles" "$r/game/miles"; for f in "$G"/main/*.iwd; do ln -sf "$f" "$r/game/main/"; done
-[ -f "$root/build/d3d9.dll" ] && cp "$root/build/d3d9.dll" "$r/game/d3d9.dll"
+dll="${DLL:-$root/build/d3d9.dll}"; [ -f "$dll" ] && cp "$dll" "$r/game/d3d9.dll"
 export STEAM_COMPAT_DATA_PATH="$r/prefix" STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam" SteamAppId=2630 SteamGameId=2630 PROTON_LOG=${PROTON_LOG:-0} PROTON_LOG_DIR="$r"
-export WINEDLLOVERRIDES="d3d9=n,b;winemenubuilder.exe=d"
+export WINEDLLOVERRIDES="${OVERRIDES-d3d9=n,b;winemenubuilder.exe=d}"
 cd "$r/game" || exit 1
 mkdir -p main/players/coop; printf coop > main/players/active.txt; [ -f main/players/coop/config.cfg ] || printf 'seta com_introPlayed "1"\nseta com_recommendedSet "1"\nseta r_fullscreen "0"\nseta r_mode "1280x720"\nseta com_maxfps "60"\n' > main/players/coop/config.cfg
 # test runs are silent; COOP_SOUND=1 turns the sound on

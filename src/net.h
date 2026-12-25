@@ -16,8 +16,11 @@ bool FrameUnpack(const Bytes& in, const Frame* base, Frame& out);
 
 // net.cpp
 struct NetRec { char type; Bytes d; }; // H the demo header, C server commands, S a world frame in the demo format
-void NetStart(bool host);
+void NetStart(bool host, const char* join, bool menu); // join: the code or address typed in the menu, or ""; menu: online unless the settings say otherwise
 bool NetUp();
+bool NetTake();                                  // true once for each new link, which counts as up from then on
+void NetStatus(char* status, char* invite, int size); // for the menu
+char NetHead();                                  // guest: the type of the record waiting first, or 0
 void NetSendReliable(char type, const Bytes& d); // host: arrives once, in order, before any frame sent after it
 void NetSendFrame(Frame& f);                     // host: may be lost
 void NetSendInput(const u8* cmd48);              // guest

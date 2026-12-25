@@ -1,4 +1,4 @@
-// cod2coop go/no-go test DLL: d3d9 proxy, video capture, console command file, demo-stream measuring.
+// The d3d9.dll beside the game: passes everything on to the real one, and brings the mod in. Video capture and the log are for tests.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
@@ -11,7 +11,7 @@ typedef unsigned char u8; typedef unsigned int u32;
 
 static FILE* g_log;
 void Log(const char* f, ...) {
-    if (!g_log) g_log = fopen("coop.log", "w");
+    if (!g_log) { static bool tried; if (!tried) g_log = fopen("coop.log", "w"); tried = true; }
     if (!g_log) return;
     va_list a; va_start(a, f); fprintf(g_log, "%8lu ", GetTickCount()); vfprintf(g_log, f, a); fputc('\n', g_log); fflush(g_log); va_end(a);
 }
@@ -80,15 +80,19 @@ static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, D
     Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r); return r;
 }
 void EngineInit();
+static bool RightGame() { // the addresses fit one build of one program; everything else that loads this DLL (multiplayer) runs as without it
+    u32 m = (u32)GetModuleHandleA(0), h = m + G(u32, m + 0x3c); if (G(u32, h + 8) == 0x442ca3f7) return true;
+    char p[MAX_PATH]; GetModuleFileNameA(0, p, MAX_PATH); if (strstr(p, "CoD2SP_s")) { Log("another version of the game, %x", G(u32, h + 8)); MessageBoxA(0, "The co-op mod needs the current Steam version of Call of Duty 2. The game starts without co-op.", "Co-op mod", MB_ICONWARNING); }
+    return false; }
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT v) {
-    static IDirect3D9*(WINAPI * real)(UINT);
+    static IDirect3D9*(WINAPI * real)(UINT); static bool right;
     if (!real) {
         char p[MAX_PATH]; GetSystemDirectoryA(p, MAX_PATH); strcat(p, "\\d3d9.dll");
         real = (IDirect3D9 * (WINAPI*)(UINT)) GetProcAddress(LoadLibraryA(p), "Direct3DCreate9"); Log("real d3d9 %p", real);
-        if (real) EngineInit();
+        if (real && (right = RightGame())) EngineInit();
     }
     IDirect3D9* d = real ? real(v) : 0;
-    if (d) VPatch(*(void***)d, 16, (void*)hCreateDev, (void**)&oCreateDev);
+    if (d && right) VPatch(*(void***)d, 16, (void*)hCreateDev, (void**)&oCreateDev);
     return d;
 }
 BOOL WINAPI DllMain(HINSTANCE, DWORD, void*) { return TRUE; }

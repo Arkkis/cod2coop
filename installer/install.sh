@@ -1,0 +1,26 @@
+#!/bin/bash
+# install.sh [--uninstall] [game folder] -- puts the co-op mod (d3d9.dll) beside CoD2SP_s.exe, or takes it away. Without a folder it asks Steam's library list.
+here="$(cd "$(dirname "$0")" && pwd)"; un=; [ "$1" = --uninstall ] && { un=1; shift; }
+game=$1
+if [ -z "$game" ]; then
+	for s in "$HOME/.local/share/Steam" "$HOME/.steam/steam" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
+		[ -f "$s/steamapps/libraryfolders.vdf" ] || continue
+		while IFS= read -r p; do g="$p/steamapps/common/Call of Duty 2"; [ -f "$g/CoD2SP_s.exe" ] && { game=$g; break 2; }; done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$s/steamapps/libraryfolders.vdf")
+	done
+fi
+[ -f "$game/CoD2SP_s.exe" ] || { echo "Call of Duty 2 was not found. Give its folder: $0 ${un:+--uninstall }\"/path/to/Call of Duty 2\""; exit 1; }
+dll="$game/d3d9.dll"; old="$game/d3d9.dll.before-coop"
+ours() { grep -aq coop_popmenu "$1"; }
+fail() { echo "Could not write to $game"; exit 1; }
+if [ -n "$un" ]; then
+	[ -f "$dll" ] && ours "$dll" || { echo "The co-op mod is not installed in $game"; exit 0; }
+	rm "$dll" || fail; [ -f "$old" ] && { mv "$old" "$dll" || fail; }
+	echo "Co-op mod removed from $game"; exit 0
+fi
+[ -f "$here/d3d9.dll" ] || { echo "d3d9.dll is missing beside this script."; exit 1; }
+if [ -f "$dll" ] && ! ours "$dll"; then # another mod's file: kept, and put back by --uninstall
+	[ -e "$old" ] && { echo "$dll belongs to another mod and $old exists already. Nothing was changed."; exit 1; }
+	mv "$dll" "$old" || fail; echo "Another mod's d3d9.dll was kept as d3d9.dll.before-coop"
+fi
+cp "$here/d3d9.dll" "$dll.new" && mv "$dll.new" "$dll" || fail
+echo "Co-op mod installed in $game"; echo "Start the game from Steam and choose Co-op in the main menu."

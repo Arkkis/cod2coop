@@ -13,15 +13,16 @@ void Log(const char* f, ...); bool Poke(u32 a, const void* p, int n); void* Hook
 #define g_demoFile    G(int, 0x617e00)
 #define g_connState   G(int, 0x5d5680)
 
+typedef int(__cdecl* FileIO)(void*, int, int);
 void Cmd(const char* s) { char b[1024]; snprintf(b, sizeof b, "%s\n", s); ((void(__cdecl*)(int, const char*))0x41b0a0)(2, b); }
 
 bool CoopWrite(const void* p, int n, int h); bool CoopRead(void* p, int n, int h, int* got); void CoopFrame(); void CoopInit(); void CoopWin(const char*); void CoopKill(int n);
+int __cdecl MenuOpen(const char* name, int* h, int a, int b); bool MenuRead(char* p, int n, int h, FileIO read);
 // ---- demo writes: measure per frame
-typedef int(__cdecl* FileIO)(void*, int, int);
 static FileIO oWrite, oRead;
 static u32 g_bytes, g_frames, g_max, g_cur; static DWORD g_t0;
 static int __cdecl hWrite(void* p, int n, int h) { if (h && h == g_demoFile && g_recording) g_cur += n; if (CoopWrite(p, n, h)) return n; return oWrite(p, n, h); }
-static int __cdecl hRead(void* p, int n, int h) { int k; if (CoopRead(p, n, h, &k)) return k; return oRead(p, n, h); }
+static int __cdecl hRead(void* p, int n, int h) { int k; if (MenuRead((char*)p, n, h, oRead)) return n; if (CoopRead(p, n, h, &k)) return k; return oRead(p, n, h); }
 static void Stats() {
     if (!g_cur) return;
     g_frames++; g_bytes += g_cur; if (g_cur > g_max) g_max = g_cur; g_cur = 0;
@@ -69,6 +70,6 @@ void EngineInit() {
     oWrite = (FileIO)Hook(0x41d550, (void*)hWrite, 5, "\x53\x8b\x5c\x24\x10");
     oRead = (FileIO)Hook(0x41d480, (void*)hRead, 5, "\x51\x8b\x44\x24\x10");
     oFrame = (void(__cdecl*)())0x42ed20; HookCall(0x42f002, (void*)hFrame);
-    CoopInit();
+    HookCall(0x43b224, (void*)MenuOpen); CoopInit();
     Log("engine hooks in, write %p read %p", oWrite, oRead);
 }
