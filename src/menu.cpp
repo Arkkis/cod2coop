@@ -2,9 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
-#include "net.h"
-void Log(const char* f, ...);
-typedef int(__cdecl* FileIO)(void*, int, int);
+#include "game.h"
 
 static const char kItem[] = R"(
 itemDef { name coop text "Co-op" type ITEM_TYPE_BUTTON style WINDOW_STYLE_EMPTY textstyle TEXT_ON_BG_STYLE

@@ -7,9 +7,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
-typedef unsigned char u8;
-typedef unsigned int u32;
-#define G(T, a) (*(T*)(a))
+#include "game.h"
 
 static FILE* g_log;
 
@@ -175,8 +173,6 @@ static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, D
     Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r);
     return r;
 }
-
-void EngineInit();
 
 static bool RightGame() { // the addresses fit one build of one program; everything else that loads this DLL
                           // (multiplayer) runs as without it
