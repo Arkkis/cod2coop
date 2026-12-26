@@ -9,13 +9,6 @@ static const char* AnimName(u32 set, int i) {
                                      : G(char*, G(u32, set + 0x10 + i * 8) + 0x24);
 }
 
-// The running animations of a soldier, or 0.
-static u32 TreeOf(u32 e) {
-    u32 a = e, c = 0x4d6090;
-    __asm__ volatile("call *%%ecx" : "+a"(a), "+c"(c) : : "edx", "memory", "cc");
-    return a;
-}
-
 static void GiveTree(u32 e, u32 set) {
     u32 a = (u32)&set, c = 0x4f7540;
     __asm__ volatile("pushl %2\n call *%%ecx\n addl $4,%%esp" : "+a"(a), "+c"(c) : "r"(e) : "edx", "memory", "cc");
@@ -128,6 +121,18 @@ enum {
     OVERGRELOAD,
     OVERGCRELOAD,
     OVERBOLT,
+    // from here to OVERTHROW: multiplayer's, which has more kinds
+    OVERCRELOAD,
+    OVERPRELOAD,
+    OVERAUTO,
+    OVERPAUTO,
+    OVERMP40,
+    OVERSTEN,
+    OVERGPRELOAD,
+    OVERPMELEE,
+    OVERGPMELEE,
+    OVERPIN,
+    OVERTHROW,
     HITFRONT,
     HITLEFT,
     HITBACK,
@@ -198,6 +203,17 @@ static const char* const kPose[NPOSE] = {"stand_alert_1",
                                          "pistol_stand_reload_upperbody",
                                          "pistol_crouch_reload_upperbody",
                                          "upperbody_rechamber",
+                                         "pt_reload_crouch_rifle",
+                                         "pt_reload_prone_rifle",
+                                         "pt_reload_stand_auto",
+                                         "pt_reload_prone_auto",
+                                         "pt_reload_stand_auto_mp40",
+                                         "pt_reload_stand_auto_sten",
+                                         "pt_reload_prone_pistol",
+                                         "pt_melee_prone",
+                                         "pt_melee_prone_pistol",
+                                         "pb_prone_aim_grenade",
+                                         "pt_prone_grenade_throw",
                                          "minorpain_chest_front",
                                          "minorpain_chest_left",
                                          "minorpain_chest_back",
@@ -210,8 +226,7 @@ static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE], g_body;
 static int g_flinch[2]; // the pose for a hit that was not shown yet
 
 static int Find(const char* s) {
-    int n = G(int, g_set + 4);
-    for (int i = 0; i < n; i++) {
+    for (int i = G(int, g_set + 4) - 1; i >= 0; i--) { // the players' own ones are the last
         const char* a = AnimName(g_set, i);
         if (a && !_stricmp(a, s)) return i;
     }
@@ -260,6 +275,112 @@ static bool FindPoses(u32 set) {
     return true;
 }
 
+// ---- the players' own set: the soldiers' animations, and at the end those that the map or the campaign leaves out.
+// It stands behind the game's own sets in their table, on both computers alike: the stream names a set by its number.
+// The soldiers keep theirs.
+static const int SETS = 0x82d4dc; // from 1 on
+#define g_sets G(int, 0x82d6e0)
+static u32 g_own[2 * 8192];
+
+static u32 Node(int i) {
+    return (u32)g_own + 0xc + i * 8;
+}
+
+// A bone's movement in a loaded animation: its places, and then its turns.
+static u32 Bone(u32 parts, const char* name) {
+    for (int i = 0; i < G(u16, parts + 0xe); i++)
+        if (!_stricmp(Str(G(u16, G(u32, parts + 0x10) + i * 2)), name)) return G(u32, parts + 0x18) + i * 8;
+    return 0;
+}
+
+// The turns of a bone, four numbers each.
+static short* Turns(u32 bone, int& n) {
+    u32 r = bone ? G(u32, bone + 4) : 0;
+    n = r ? G(u16, r) + 1 : 0;
+    return n > 1 ? G(short*, r + 4) : (short*)(r + 4);
+}
+
+// Multiplayer turns the spine from the ground up, the campaign from the hips up: takes the hips of the pose below out.
+static void FromHips(u32 parts, int below) {
+    u32 spine = Bone(parts, "j_spine1"), hips = Bone(parts, "j_mainroot");
+    if (!hips && below >= 0) hips = Bone(G(u32, g_set + 0x10 + below * 8), "j_mainroot");
+    if (!spine || !hips || !G(u32, spine)) return; // without places it was done before
+    G(u32, spine) = 0;
+    int n, m;
+    short *q = Turns(spine, n), *h = Turns(hips, m);
+    if (!m) return;
+    const float ONE = 0x7fff;
+    float x = -h[0] / ONE, y = -h[1] / ONE, z = -h[2] / ONE, w = h[3] / ONE;
+    for (; n > 0; n--, q += 4) {
+        float a = q[0], b = q[1], c = q[2], d = q[3];
+        q[0] = (short)lroundf(w * a + x * d + y * c - z * b);
+        q[1] = (short)lroundf(w * b - x * c + y * d + z * a);
+        q[2] = (short)lroundf(w * c + x * b - y * a + z * d);
+        q[3] = (short)lroundf(w * d - x * a - y * b - z * c);
+    }
+}
+
+u32 BodySet() {
+    static int slot;
+    if (slot && g_sets == slot && G(u32, SETS + slot * 4) == (u32)g_own) return (u32)g_own;
+    slot = 0;
+    u32 from = 0;
+    for (int i = 1; i <= g_sets; i++) {
+        u32 k = G(u32, SETS + i * 4);
+        if (k && (!from || G(int, k + 4) > G(int, from + 4))) from = k;
+    }
+    if (!from || g_sets >= 127 || !FindPoses(from)) return 0;
+    int n = G(int, from + 4), body = g_body, kids = G(u16, from + 0xc + body * 8);
+    int first = G(u16, from + 0x12 + body * 8);
+    int whole[NPOSE], arms[NPOSE], w = 0, a = 0;
+    for (int i = 0; i < NPOSE; i++) {
+        if (Find(kPose[i]) >= 0 || i >= HITFRONT) continue;
+        if (i >= OVERRELOAD)
+            arms[a++] = i;
+        else
+            whole[w++] = i;
+    }
+    if (n + kids + 2 + w + a > 8000) return 0;
+    memcpy(g_own, (void*)from, 0xc + n * 8);
+    g_own[2] = 0; // the names are in the animations
+    // a group's members stand in a row: the body's move to the end, to have room for two more
+    int to = n;
+    G(u16, Node(body) + 6) = to;
+    for (int i = 0; i < kids; i++, to++) {
+        memcpy((void*)Node(to), (void*)Node(first + i), 8);
+        int k = G(u16, Node(to)), c = G(u16, Node(to) + 6);
+        for (int j = 0; j < k; j++) G(u16, Node(c + j) + 2) = to;
+    }
+    int next = to + (w > 0) + (a > 0);
+    for (int g = 0; g < 2; g++) {
+        int k = g ? a : w;
+        if (!k) continue;
+        kids++;
+        G(u16, Node(to)) = k;
+        G(u16, Node(to) + 2) = body;
+        G(u16, Node(to) + 4) = 0;
+        G(u16, Node(to) + 6) = next;
+        for (int i = 0; i < k; i++, next++) {
+            G(u16, Node(next)) = 0;
+            G(u16, Node(next) + 2) = to;
+            int pose = (g ? arms : whole)[i];
+            u32 parts = ((u32(__cdecl*)(const char*, u32))0x474f10)(kPose[pose], 0x452f40);
+            G(u32, Node(next) + 4) = parts;
+            if (!parts || pose < OVERCRELOAD) continue;
+            bool lying = pose == OVERPRELOAD || pose == OVERPAUTO || pose >= OVERGPRELOAD;
+            FromHips(parts, g_pose[lying ? PRONE : pose == OVERCRELOAD ? CROUCH : AIM]);
+        }
+        to++;
+    }
+    G(u16, Node(body)) = kids;
+    g_own[1] = next;
+    slot = ++g_sets;
+    G(u32, SETS + slot * 4) = (u32)g_own;
+    g_set = 0;
+    Log("players' animations: set %d, %d and %d more", slot, n, next - n);
+    return (u32)g_own;
+}
+
 static int WithPistol(int q, bool back) {
     switch (q) {
     case STAND:
@@ -297,16 +418,23 @@ static int BareHanded(int q, float speed) {
     return q == CROUCH ? UCROUCH : q;
 }
 
-// The animations of any soldier on the map.
-static u32 Borrow(u32 e) {
-    for (int i = 2; i < g_entities; i++) {
-        u32 k = Ent(i), t = InUse(k) && Type(k) == SOLDIER ? TreeOf(k) : 0;
-        if (!t) continue;
-        u32 set = G(u32, t);
-        if (FindPoses(set)) GiveTree(e, set);
-        break;
+// How multiplayer reloads this weapon, or 0: as a rifle.
+static int ReloadKind(u32 def) {
+    const char* s = G(const char*, def);
+    if (!_strnicmp(s, "mp40", 4)) return OVERMP40;
+    if (!_strnicmp(s, "sten", 4)) return OVERSTEN;
+    for (const char* k : {"bar", "bren", "m1carbine", "mp44", "thompson", "ppsh", "pps42"})
+        if (!_strnicmp(s, k, strlen(k))) return OVERAUTO;
+    return 0;
+}
+
+// A save holds the players as the game knows them, without animations.
+void HideTrees(bool on) {
+    static u32 kept[2];
+    for (int n = 0; n < 2; n++) {
+        if (on) kept[n] = Tree(Ent(n));
+        Tree(Ent(n)) = on ? 0 : kept[n];
     }
-    return Tree(e);
 }
 
 // A player was hit from this direction.
@@ -331,8 +459,14 @@ void Animate() {
         if (!p || !Model(e)) continue;
         auto& a = s[n];
         BodyPitch(e) = 0; // the body only turns; the pose looks up and down
-        if (!t && !(t = Borrow(e))) continue;
-        if (!FindPoses(G(u32, t))) continue;
+        u32 set = BodySet();
+        if (!set) continue;
+        if (!t || G(u32, t) != set) {
+            GiveTree(e, set);
+            if (!(t = Tree(e))) continue;
+            a.tree = 0;
+        }
+        if (!FindPoses(set)) continue;
         if (t != a.tree || now < a.last) {
             a.tree = t;
             a.pose = -1;
@@ -400,13 +534,28 @@ void Animate() {
                 : shoot                                  ? SHOOT
                 : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM
                                                          : STAND;
-        bool free = !g_down[n] && !gun && !ladder && !prone && !melee && !grenade && w;
-        if (free && reload && (move || air))
-            over = !pistol ? OVERRELOAD : crouch ? OVERGCRELOAD : OVERGRELOAD;
-        else if (free && !pistol && ((bolt && (move || air)) || st == 1))
+        bool able = !g_down[n] && !gun && !ladder && w, free = able && !prone && !melee && !grenade;
+        if (able && prone && (melee || grenade))
+            over = melee ? pistol ? OVERGPMELEE : OVERPMELEE : st < 15 ? OVERPIN : OVERTHROW;
+        else if (able && reload && (prone || free)) {
+            int kind = pistol ? 0 : ReloadKind(def);
+            if (prone)
+                over = pistol ? OVERGPRELOAD : kind ? OVERPAUTO : move ? OVERPRELOAD : -1;
+            else if (kind)
+                over = kind;
+            else if (move || air)
+                over = pistol ? crouch ? OVERGCRELOAD : OVERGRELOAD : crouch ? OVERCRELOAD : OVERRELOAD;
+            if (free && !pistol && (move || air) && g_pose[over] < 0) over = OVERRELOAD;
+        } else if (free && !pistol && ((bolt && (move || air)) || st == 1))
             over = OVERBOLT; // also the hand on a weapon just taken out
         if (over >= 0 && g_pose[over] < 0) over = -1;
-        if (over == OVERRELOAD || over == OVERGRELOAD || over == OVERGCRELOAD) {
+        bool loads = over >= 0 && reload;
+        if (over >= 0 && prone) {
+            q = move ? CRAWL : PRONE;
+            rate = move ? v / 25 : 1;
+        } else if (loads) {
+            if (q == RELOAD) q = AIM;
+            if (q == CRELOAD) q = CROUCH;
             // the legs run on without the shooting pose's arms
             if (q >= CRUNSHOOT && q <= CRUNSHOOTR) q += CRUN - CRUNSHOOT;
             if (q == RUNSHOOT) q = RUN;
@@ -474,10 +623,11 @@ void Animate() {
             Blend(t, g_pose[q], 1 - fabsf(w) + 0.01f, 0.1f);
         }
         // the game's own way to reload on the run: the legs' pose counts little where the upper body has one
-        bool changed = over != a.over, more = over >= 0 && over != OVERBOLT && TimeOf(t, g_pose[over]) > 0.97f;
+        bool changed = over != a.over, more = loads && TimeOf(t, g_pose[over]) > 0.97f;
         if (over >= 0 && (changed || legs || more)) {
             int arms = Parent(g_pose[over]);
-            if (changed || more) Knob(t, g_pose[over], arms, 0.1f, Fit(g_pose[over], a.ms), 1);
+            if (changed || more) Knob(t, g_pose[over], arms, 0.1f, loads || over == OVERBOLT ? Fit(g_pose[over], a.ms) : 1, 1);
+            if (changed && a.over >= 0 && Parent(g_pose[a.over]) != arms) Blend(t, Parent(g_pose[a.over]), 0, 0.1f);
             Blend(t, arms, 1, 0.1f);
         } else if (changed)
             Blend(t, Parent(g_pose[a.over]), 0, 0.2f);

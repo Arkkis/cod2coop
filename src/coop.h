@@ -67,6 +67,8 @@ void Join(bool all);
 void HookCheckpoints();
 
 // ---- body.cpp: the players' bodies, seen from outside
+u32 BodySet(); // the players' own set of animations, made anew for each level; 0: none
+void HideTrees(bool on);
 void Animate();
 void Flinch(int n, const float* dir);
 void Hands(int n);

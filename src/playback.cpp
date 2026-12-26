@@ -361,10 +361,17 @@ static void __cdecl hPredict() {
     if (!(fabsf(e[0]) + fabsf(e[1]) + fabsf(e[2]) < 64)) e[0] = e[1] = e[2] = 0;
 }
 
+// The stream names the players' animations by number: they must be there before the first frame.
+static void __cdecl hTrees() {
+    BodySet();
+    ((void(__cdecl*)())0x4079a0)();
+}
+
 void HookPlayback() {
     static u32 zero = 0;
     HookCall(0x40872c, (void*)hSpawnMap);
     HookCall(0x408414, (void*)hDemoOver);
+    Imm(0x407da8, 0x4079a0 - 0x407dac, (u32)hTrees - 0x407dac);
     Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     for (u32 c : {0x446f20, 0x446f60, 0x446fa0, 0x446fb0, 0x447190, 0x446a90})
         Poke(c, "\xc3", 1); // restart, load, next mission: only the host does these

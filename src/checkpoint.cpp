@@ -73,6 +73,7 @@ u32 keepRet;
 // The game is about to write a save, and refuses one with a second player.
 void __cdecl Keep() {
     KeepIt();
+    HideTrees(true);
     g_hidden = Ps(E1);
     Ps(E1) = 0;
     if (g_tank) {
@@ -84,6 +85,7 @@ void __cdecl Keep() {
 }
 
 void __cdecl KeepEnd() {
+    HideTrees(false);
     Ps(E1) = g_hidden;
     if (g_tank) {
         InUse(g_tank) = 1;
