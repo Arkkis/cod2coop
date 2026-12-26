@@ -97,6 +97,15 @@ static bool Tank() { // each server frame; true: the guest is in a tank of their
     was = h; return true; }
 static float g_seat[3]; // the guest's place on the ride, along the axes of the point the host is attached to
 static void RideAxis(u32 ent, float* m) { __asm__ volatile("pushl %1\n call *%2\n addl $4,%%esp" : "+a"(ent) : "S"(m), "D"(0x4d6ad0) : "ecx", "edx", "memory", "cc"); } // three axes, then the place
+// A player can still be marked as being on a machine gun that has no user any more, or that the friend took over. The game then
+// puts "the gun's user" beside it, which is nobody, and crashes. Only a gun that this player really has goes on to the game.
+extern "C" u32 __cdecl GunIsMine(u32 ent, u32 gun) {
+    if (G(int, gun + 0xf4) == (int)G(u16, ent + 8)) return 1;
+    u32 ps = G(u32, ent + 0xfc); G(u32, ps + 0x7c) &= ~0x300u; G(u32, ps + 0x564) = 0; G(u32, ps + 0x568) = 0x7ff; G(u8, ent + 0x112) = 0;
+    Log("player %d let go of machine gun %d, its user is %d", G(u16, ent + 8) + 1, G(u16, gun + 8), G(int, gun + 0xf4)); return 0;
+}
+extern "C" void hGun();
+__asm__(".globl _hGun\n_hGun:\n pushl %eax\n pushl %eax\n pushl %esi\n call _GunIsMine\n addl $8,%esp\n testl %eax,%eax\n popl %eax\n je 1f\n movl $0x51b5c0,%ecx\n jmp *%ecx\n1: ret\n");
 static void __cdecl hRide(u32 ent) { // the game puts an attached player exactly on the point
     ((void(__cdecl*)(u32))0x4d6ec0)(ent); if (ent != E1 || g_tank) return;
     float m[12]; RideAxis(ent, m); for (int i = 0; i < 3; i++) { float d = m[i] * g_seat[0] + m[3 + i] * g_seat[1] + m[6 + i] * g_seat[2]; G(float, ent + 0x20 + i * 4) += d; G(float, ent + 0xdc + i * 4) += d; }
@@ -224,9 +233,13 @@ template <int I> static void __cdecl hDistance() { // to the nearer player
         if (x != y) { const float* o = x ? b : a; float d = Apart(o, guest); Meant(d < Apart(o, me)); if (g_meant) near2 = d; } }
     oDistance[I](); if (near2 >= 0) G(float, G(u32, 0xa01890)) = I ? near2 : sqrtf(near2); }
 static bool Swapped(Method m, u32 ref) { u32 arg = G(u32, 0xa01890), was = G(u32, arg); if (!Second() || G(u32, arg + 4) != 1 || PlayerOf(was)) return false; G(u32, arg) = ObjectOf(1); bool yes = First(m, ref); G(u32, arg) = was; return yes; } // asked about the player: the answer for the guest
+static const char* MapName();
 static void __cdecl hTouching(u32 ref) {
     u32 arg = G(u32, 0xa01890); bool mine = !ref || (G(u32, arg + 4) == 1 && !PlayerOf(G(u32, arg))), second = ref ? Swapped(oTouching, ref) : Second() && First(oTouching, 1);
-    oTouching(ref); if (!mine) return; bool first = G(int, G(u32, 0xa01890)); if (first || second) Meant(!first); if (second) Yes(); }
+    bool bunker = false; if (!ref && G(u32, arg + 4) == 1 && !strcmp(MapName(), "decoytrenches")) { int t = EntOf(G(u32, arg)); u32 id = t >= 0 && t < 2046 ? G(u16, ENT + t * ENTSZ + 0x120) : 0; const char* s = id ? (const char*)(G(u32, 0x8aed00) + 4 + id * 8) : ""; bunker = !strncmp(s, "trigger_bunker0", 15) && strstr(s, "kill"); }
+    oTouching(ref); if (bunker) { // whoever is in the bunker when it blows up goes down; the script would kill player 1 and never count the bunker
+        bool in[2] = { G(int, G(u32, 0xa01890)) != 0, second }; G(int, G(u32, 0xa01890)) = 0; for (int n = 0; n < 2; n++) if (in[n] && !g_down[n] && !(G(u32, ENT + n * ENTSZ + 0x128) & 1)) hDie(ENT + n * ENTSZ, ENT, ENT, 100000, 12, 0, 0, 0); return; }
+    if (!mine) return; bool first = G(int, G(u32, 0xa01890)); if (first || second) Meant(!first); if (second) Yes(); }
 static void __cdecl hSee(u32 ref) { bool second = Swapped(oSee, ref); oSee(ref); if (second) Yes(); }
 static void __cdecl hUse(u32 ref) { bool second = !ref && Second() && First(oUse, 1); oUse(ref); if (second) Yes(); }
 template <int I> static void __cdecl hBusy(u32 ref) { // only checkpoints ask this: they wait until both players are ready and together
@@ -618,7 +631,7 @@ static void Start(bool host, const char* join, bool menu) { // for the rest of t
         Imm(0x4d9b2c, 0x21ae, 0x435c); Imm(0x4d9b31, 0x1c57e00, st); Imm(0x4d9b4d, 0x1c57e00, st);
         Two(0x4d9b3f, (void*)Two1); Two(0x4d9bc7, (void*)Two2); Two(0x4d9be9, (void*)Two3);
         Imm(0x448ecb, CLSZ, CLSZ * 2); Imm(0x448ede, CLSZ, CLSZ * 2);
-        HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDamaged = (Damage)Hook(0x528050, (void*)hDamaged, 9, "\x83\xec\x20\x53\x55\x8b\x6c\x24\x2c"); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
+        HookCall(0x448944, (void*)hConnect); HookCall(0x447592, (void*)hConnect); HookCall(0x4da4ca, (void*)hSpawn); HookCall(0x4e7ff6, (void*)hRide); HookCall(0x4e7fb7, (void*)hGun); HookCall(0x4e7f32, (void*)CmdEntry); HookCall(0x44a8ae, (void*)hFrame); oDamaged = (Damage)Hook(0x528050, (void*)hDamaged, 9, "\x83\xec\x20\x53\x55\x8b\x6c\x24\x2c"); oDie = (Die)Hook(0x527d80, (void*)hDie, 6, "\x55\x8b\xec\x83\xe4\xf8");
         HookCall(0x521e34, (void*)WeaponSlot); HookCall(0x521c2a, (void*)TakeWeapon); HookCall(0x4f33ef, (void*)BlurHook); HookCall(0x4e8ec8, (void*)BlurHook); HookCall(0x534d8f, (void*)AimEntry); for (u32 a : { 0x534af8, 0x534b55, 0x534b9f, 0x534bd1, 0x534be4, 0x534bf7, 0x534c32, 0x534c53, 0x534c71 }) HookCall(a, (void*)AimSet); HookCall(0x448aff, (void*)SnapEntry); HookCall(0x44a951, (void*)SnapEntry); HookCall(0x44b251, (void*)SnapEntry);
         oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00"); oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00"); HookBoth<0>(); HookScripts();
         for (u32 a : { 0x466913, 0x46add0, 0x46ade7, 0x46cc99 }) HookCall(a, (void*)EqualEntry); HookCall(0x469ce0, (void*)FieldEntry); HookCall(0x4da9af, (void*)StepEntry);
