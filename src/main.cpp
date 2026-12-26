@@ -1,4 +1,5 @@
-// The d3d9.dll beside the game: passes everything on to the real one, and brings the mod in. Video capture and the log are for tests.
+// The d3d9.dll beside the game: passes everything on to the real one, and brings the mod in. Video capture and the log
+// are for tests.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
@@ -6,93 +7,208 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
-typedef unsigned char u8; typedef unsigned int u32;
-#define G(T,a) (*(T*)(a))
+typedef unsigned char u8;
+typedef unsigned int u32;
+#define G(T, a) (*(T*)(a))
 
 static FILE* g_log;
+
 void Log(const char* f, ...) {
-    if (!g_log) { static bool tried; if (!tried) g_log = fopen("coop.log", "w"); tried = true; }
+    if (!g_log) {
+        static bool tried;
+        if (!tried) g_log = fopen("coop.log", "w");
+        tried = true;
+    }
     if (!g_log) return;
-    va_list a; va_start(a, f); fprintf(g_log, "%8lu ", GetTickCount()); vfprintf(g_log, f, a); fputc('\n', g_log); fflush(g_log); va_end(a);
+    va_list a;
+    va_start(a, f);
+    fprintf(g_log, "%8lu ", GetTickCount());
+    vfprintf(g_log, f, a);
+    fputc('\n', g_log);
+    fflush(g_log);
+    va_end(a);
 }
+
 // ---- patching
 bool Poke(u32 a, const void* p, int n) {
-    DWORD o; if (!VirtualProtect((void*)a, n, PAGE_EXECUTE_READWRITE, &o)) return false;
-    memcpy((void*)a, p, n); VirtualProtect((void*)a, n, o, &o); FlushInstructionCache(GetCurrentProcess(), (void*)a, n); return true;
+    DWORD o;
+    if (!VirtualProtect((void*)a, n, PAGE_EXECUTE_READWRITE, &o)) return false;
+    memcpy((void*)a, p, n);
+    VirtualProtect((void*)a, n, o, &o);
+    FlushInstructionCache(GetCurrentProcess(), (void*)a, n);
+    return true;
 }
+
 // replaces n (>=5) whole position-independent instruction bytes with a jump; returns a trampoline to the original
 void* Hook(u32 a, void* to, int n, const char* expect) {
-    if (memcmp((void*)a, expect, n)) { Log("hook %x: bytes differ, not patched", a); return 0; }
+    if (memcmp((void*)a, expect, n)) {
+        Log("hook %x: bytes differ, not patched", a);
+        return 0;
+    }
     u8* t = (u8*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    memcpy(t, (void*)a, n); t[n] = 0xE9; *(int*)(t + n + 1) = (int)(a + n) - (int)(t + n + 5);
-    u8 j[16]; memset(j, 0x90, sizeof j); j[0] = 0xE9; *(int*)(j + 1) = (int)to - (int)(a + 5);
-    Poke(a, j, n); return t;
+    memcpy(t, (void*)a, n);
+    t[n] = 0xE9;
+    *(int*)(t + n + 1) = (int)(a + n) - (int)(t + n + 5);
+    u8 j[16];
+    memset(j, 0x90, sizeof j);
+    j[0] = 0xE9;
+    *(int*)(j + 1) = (int)to - (int)(a + 5);
+    Poke(a, j, n);
+    return t;
 }
+
 bool HookCall(u32 site, void* to) {
-    if (*(u8*)site != 0xE8) { Log("call site %x: not a call", site); return false; }
-    u8 j[5] = { 0xE8 }; *(int*)(j + 1) = (int)to - (int)(site + 5); return Poke(site, j, 5);
+    if (*(u8*)site != 0xE8) {
+        Log("call site %x: not a call", site);
+        return false;
+    }
+    u8 j[5] = {0xE8};
+    *(int*)(j + 1) = (int)to - (int)(site + 5);
+    return Poke(site, j, 5);
 }
+
 // ---- video: back buffer -> raw BGRA frames in a pipe-like file read by ffmpeg
 static const int VFPS = 30;
-static FILE* g_vid; static IDirect3DSurface9 *g_sys, *g_rt; static UINT g_vw, g_vh; static DWORD g_vt0; static u32 g_vn;
+static FILE* g_vid;
+static IDirect3DSurface9 *g_sys, *g_rt;
+static UINT g_vw, g_vh;
+static DWORD g_vt0;
+static u32 g_vn;
+
 static void Capture(IDirect3DDevice9* d) {
-    static bool off = !getenv("COOP_VIDEO"); if (off) return;
-    DWORD now = GetTickCount(); if (!g_vt0) g_vt0 = now;
+    static bool off = !getenv("COOP_VIDEO");
+    if (off) return;
+    DWORD now = GetTickCount();
+    if (!g_vt0) g_vt0 = now;
     u32 due = (u32)((unsigned long long)(now - g_vt0) * VFPS / 1000);
     if (g_vn > due) return;
-    IDirect3DSurface9* bb = 0; if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) return;
-    D3DSURFACE_DESC s; bb->GetDesc(&s);
+    IDirect3DSurface9* bb = 0;
+    if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) return;
+    D3DSURFACE_DESC s;
+    bb->GetDesc(&s);
     if (!g_sys || s.Width != g_vw || s.Height != g_vh) {
-        if (g_sys) g_sys->Release(); if (g_rt) g_rt->Release(); g_sys = g_rt = 0;
+        if (g_sys) g_sys->Release();
+        if (g_rt) g_rt->Release();
+        g_sys = g_rt = 0;
         d->CreateRenderTarget(s.Width, s.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &g_rt, 0);
         d->CreateOffscreenPlainSurface(s.Width, s.Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &g_sys, 0);
-        if (!g_vid) { g_vw = s.Width; g_vh = s.Height; g_vid = fopen(getenv("COOP_VIDEO"), "wb"); Log("video %ux%u fmt %d -> %p", s.Width, s.Height, s.Format, g_vid); }
+        if (!g_vid) {
+            g_vw = s.Width;
+            g_vh = s.Height;
+            g_vid = fopen(getenv("COOP_VIDEO"), "wb");
+            Log("video %ux%u fmt %d -> %p", s.Width, s.Height, s.Format, g_vid);
+        }
     }
     D3DLOCKED_RECT r;
-    if (g_vid && s.Width == g_vw && s.Height == g_vh && g_rt && g_sys && SUCCEEDED(d->StretchRect(bb, 0, g_rt, 0, D3DTEXF_NONE)) && SUCCEEDED(d->GetRenderTargetData(g_rt, g_sys)) && SUCCEEDED(g_sys->LockRect(&r, 0, D3DLOCK_READONLY))) {
-        for (; g_vn <= due; g_vn++) for (UINT y = 0; y < s.Height; y++) fwrite((u8*)r.pBits + y * r.Pitch, 4, s.Width, g_vid);
+    if (g_vid && s.Width == g_vw && s.Height == g_vh && g_rt && g_sys &&
+        SUCCEEDED(d->StretchRect(bb, 0, g_rt, 0, D3DTEXF_NONE)) && SUCCEEDED(d->GetRenderTargetData(g_rt, g_sys)) &&
+        SUCCEEDED(g_sys->LockRect(&r, 0, D3DLOCK_READONLY))) {
+        for (; g_vn <= due; g_vn++)
+            for (UINT y = 0; y < s.Height; y++) fwrite((u8*)r.pBits + y * r.Pitch, 4, s.Width, g_vid);
         g_sys->UnlockRect();
     }
     bb->Release();
 }
+
 typedef HRESULT(WINAPI* PresentFn)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 typedef HRESULT(WINAPI* ResetFn)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
-typedef HRESULT(WINAPI* CreateDevFn)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
-static bool g_in; static PresentFn oPresent; static ResetFn oReset; static CreateDevFn oCreateDev; static u32 g_presents;
+typedef HRESULT(WINAPI* CreateDevFn)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
+                                     IDirect3DDevice9**);
+static bool g_in;
+static PresentFn oPresent;
+static ResetFn oReset;
+static CreateDevFn oCreateDev;
+static u32 g_presents;
+
 static HRESULT WINAPI hPresent(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) {
-    if (!g_presents++) Log("device present"); Capture(d); g_in = true; HRESULT x = oPresent(d, a, b, h, r); g_in = false; return x;
+    if (!g_presents++) Log("device present");
+    Capture(d);
+    g_in = true;
+    HRESULT x = oPresent(d, a, b, h, r);
+    g_in = false;
+    return x;
 }
+
 typedef HRESULT(WINAPI* SwapFn)(IDirect3DSwapChain9*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
 static SwapFn oSwap;
+
 static HRESULT WINAPI hSwap(IDirect3DSwapChain9* c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r, DWORD f) {
-    static bool once; if (!once) { once = true; Log("swap chain present"); }
-    IDirect3DDevice9* d = 0; if (!g_in && SUCCEEDED(c->GetDevice(&d))) { Capture(d); d->Release(); }
+    static bool once;
+    if (!once) {
+        once = true;
+        Log("swap chain present");
+    }
+    IDirect3DDevice9* d = 0;
+    if (!g_in && SUCCEEDED(c->GetDevice(&d))) {
+        Capture(d);
+        d->Release();
+    }
     return oSwap(c, a, b, h, r, f);
 }
+
 static HRESULT WINAPI hReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p) {
-    if (g_sys) g_sys->Release(); if (g_rt) g_rt->Release(); g_sys = g_rt = 0; return oReset(d, p);
+    if (g_sys) g_sys->Release();
+    if (g_rt) g_rt->Release();
+    g_sys = g_rt = 0;
+    return oReset(d, p);
 }
-static void VPatch(void** vt, int i, void* to, void** old) { if (vt[i] == to) return; *old = vt[i]; Poke((u32)&vt[i], &to, 4); }
-static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, DWORD f, D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** o) {
+
+static void VPatch(void** vt, int i, void* to, void** old) {
+    if (vt[i] == to) return;
+    *old = vt[i];
+    Poke((u32)&vt[i], &to, 4);
+}
+
+static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, DWORD f, D3DPRESENT_PARAMETERS* p,
+                                 IDirect3DDevice9** o) {
     HRESULT r = oCreateDev(s, ad, t, h, f, p, o);
-    if (SUCCEEDED(r) && o && *o) { void** vt = *(void***)*o; VPatch(vt, 17, (void*)hPresent, (void**)&oPresent); VPatch(vt, 16, (void*)hReset, (void**)&oReset);
-        IDirect3DSwapChain9* c = 0; if (SUCCEEDED((*o)->GetSwapChain(0, &c)) && c) { VPatch(*(void***)c, 3, (void*)hSwap, (void**)&oSwap); c->Release(); } }
-    Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r); return r;
+    if (SUCCEEDED(r) && o && *o) {
+        void** vt = *(void***)*o;
+        VPatch(vt, 17, (void*)hPresent, (void**)&oPresent);
+        VPatch(vt, 16, (void*)hReset, (void**)&oReset);
+        IDirect3DSwapChain9* c = 0;
+        if (SUCCEEDED((*o)->GetSwapChain(0, &c)) && c) {
+            VPatch(*(void***)c, 3, (void*)hSwap, (void**)&oSwap);
+            c->Release();
+        }
+    }
+    Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r);
+    return r;
 }
+
 void EngineInit();
-static bool RightGame() { // the addresses fit one build of one program; everything else that loads this DLL (multiplayer) runs as without it
-    u32 m = (u32)GetModuleHandleA(0), h = m + G(u32, m + 0x3c); if (G(u32, h + 8) == 0x442ca3f7) return true;
-    char p[MAX_PATH]; GetModuleFileNameA(0, p, MAX_PATH); if (strstr(p, "CoD2SP_s")) { Log("another version of the game, %x", G(u32, h + 8)); MessageBoxA(0, "The co-op mod needs the current Steam version of Call of Duty 2. The game starts without co-op.", "Co-op mod", MB_ICONWARNING); }
-    return false; }
+
+static bool RightGame() { // the addresses fit one build of one program; everything else that loads this DLL
+                          // (multiplayer) runs as without it
+    u32 m = (u32)GetModuleHandleA(0), h = m + G(u32, m + 0x3c);
+    if (G(u32, h + 8) == 0x442ca3f7) return true;
+    char p[MAX_PATH];
+    GetModuleFileNameA(0, p, MAX_PATH);
+    if (strstr(p, "CoD2SP_s")) {
+        Log("another version of the game, %x", G(u32, h + 8));
+        MessageBoxA(0,
+                    "The co-op mod needs the current Steam version of Call of Duty 2. The game starts without co-op.",
+                    "Co-op mod", MB_ICONWARNING);
+    }
+    return false;
+}
+
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT v) {
-    static IDirect3D9*(WINAPI * real)(UINT); static bool right;
+    static IDirect3D9*(WINAPI * real)(UINT);
+    static bool right;
     if (!real) {
-        char p[MAX_PATH]; GetSystemDirectoryA(p, MAX_PATH); strcat(p, "\\d3d9.dll");
-        real = (IDirect3D9 * (WINAPI*)(UINT)) GetProcAddress(LoadLibraryA(p), "Direct3DCreate9"); Log("real d3d9 %p", real);
+        char p[MAX_PATH];
+        GetSystemDirectoryA(p, MAX_PATH);
+        strcat(p, "\\d3d9.dll");
+        real = (IDirect3D9 * (WINAPI*)(UINT)) GetProcAddress(LoadLibraryA(p), "Direct3DCreate9");
+        Log("real d3d9 %p", real);
         if (real && (right = RightGame())) EngineInit();
     }
     IDirect3D9* d = real ? real(v) : 0;
     if (d && right) VPatch(*(void***)d, 16, (void*)hCreateDev, (void**)&oCreateDev);
     return d;
 }
-BOOL WINAPI DllMain(HINSTANCE, DWORD, void*) { return TRUE; }
+
+BOOL WINAPI DllMain(HINSTANCE, DWORD, void*) {
+    return TRUE;
+}
