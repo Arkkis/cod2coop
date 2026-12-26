@@ -137,7 +137,9 @@ static Damage oDamaged;
 
 static void __cdecl hDamaged(u32 e, u32 by, u32 who, float* dir, float* at, int dmg, int flags, int mod, int weap) {
     if (e == E1 && g_time < g_safe && (mod == 1 || mod == 2 || mod == 8)) return;
+    int had = Health(e);
     oDamaged(e, by, who, dir, at, dmg, flags, mod, weap);
+    if ((e == E0 || e == E1) && Health(e) < had) Flinch(e == E1, dir);
 }
 
 // Whoever is down gets up when the other one has held USE beside them for three seconds. On a ride nobody can get to

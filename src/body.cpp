@@ -62,7 +62,8 @@ static void Advance(u32 tree, float time) {
                      : "eax", "ecx", "edx", "memory", "cc");
 }
 
-// U...: with empty hands, G...: with a pistol.
+// U...: with empty hands, G...: with a pistol, MG...: at a machine gun, OVER...: only the upper body, over the legs of
+// another pose, HIT...: a flinch on top of any pose, by the side the hit came from.
 enum {
     STAND,
     AIM,
@@ -105,6 +106,32 @@ enum {
     GCSHOOT,
     GCRELOAD,
     GCRUN,
+    RUNSHOOTB,
+    RUNSHOOTL,
+    RUNSHOOTR,
+    CRUNSHOOT,
+    CRUNSHOOTB,
+    CRUNSHOOTL,
+    CRUNSHOOTR,
+    CMELEE,
+    BOLT,
+    CBOLT,
+    PBOLT,
+    CLIMB,
+    DESCEND,
+    AIR,
+    MGAIM,
+    MGSHOOT,
+    PMGAIM,
+    PMGSHOOT,
+    OVERRELOAD,
+    OVERGRELOAD,
+    OVERGCRELOAD,
+    OVERBOLT,
+    HITFRONT,
+    HITLEFT,
+    HITBACK,
+    HITRIGHT,
     NPOSE
 };
 
@@ -148,12 +175,39 @@ static const char* const kPose[NPOSE] = {"stand_alert_1",
                                          "pistol_crouchaim_idle",
                                          "pistol_crouchshoot_straight",
                                          "pistol_crouch_reload",
-                                         "pistol_crouchrun_loop_forward_1"};
+                                         "pistol_crouchrun_loop_forward_1",
+                                         "stand_shoot_run_back",
+                                         "stand_shoot_run_left",
+                                         "stand_shoot_run_right",
+                                         "crouch_shoot_run_forward",
+                                         "crouch_shoot_run_back",
+                                         "crouch_shoot_run_left",
+                                         "crouch_shoot_run_right",
+                                         "meleecrouch_right2right",
+                                         "stand_rechamber",
+                                         "crouch_rechamber",
+                                         "prone_rechamber",
+                                         "ladder_climbup",
+                                         "ladder_climbdown",
+                                         "jump_down_56",
+                                         "standMG42gunner_aim_forward_level",
+                                         "standMG42gunner_fire_forward_level",
+                                         "proneMG42gunner_aim_forward_level",
+                                         "proneMG42gunner_fire_forward_level",
+                                         "reload_stand_rifle_upperbody",
+                                         "pistol_stand_reload_upperbody",
+                                         "pistol_crouch_reload_upperbody",
+                                         "upperbody_rechamber",
+                                         "minorpain_chest_front",
+                                         "minorpain_chest_left",
+                                         "minorpain_chest_back",
+                                         "minorpain_chest_right"};
 
 static float g_turn[2]; // the body runs where it goes when a pose only runs forward
 static u32 g_set;
 // Numbers in the set: the poses, the same poses aiming up and down, and the node above all of them.
 static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE], g_body;
+static int g_flinch[2]; // the pose for a hit that was not shown yet
 
 static int Find(const char* s) {
     int n = G(int, g_set + 4);
@@ -162,6 +216,23 @@ static int Find(const char* s) {
         if (a && !_stricmp(a, s)) return i;
     }
     return -1;
+}
+
+static int Parent(int anim) {
+    return anim > 0 ? G(u16, g_set + 0xe + anim * 8) : 0;
+}
+
+// The branch right under the body that this animation is in.
+static int Branch(int anim) {
+    while (anim > 0 && Parent(anim) != g_body) anim = Parent(anim);
+    return anim;
+}
+
+// The speed at which the animation takes this long.
+static float Fit(int anim, int ms) {
+    if (anim < 0 || ms < 100 || G(u16, g_set + 0xc + anim * 8)) return 1;
+    float perSecond = G(float, G(u32, g_set + 0x10 + anim * 8) + 8), rate = perSecond > 0 ? 1000 / (perSecond * ms) : 1;
+    return rate < 0.6f ? 0.6f : rate > 1.6f ? 1.6f : rate;
 }
 
 static bool FindPoses(u32 set) {
@@ -185,7 +256,7 @@ static bool FindPoses(u32 set) {
     if (g_pose[UIDLE] < 0) g_pose[UIDLE] = Find("moscow_guy1_coldidle");
     if (g_pose[STAND] < 0 || g_pose[PRONE] < 0) return false;
     if (g_pose[DOWN] < 0) g_pose[DOWN] = g_pose[PRONE];
-    for (int k = g_pose[STAND]; k; k = G(u16, set + 0xe + k * 8)) g_body = k;
+    for (int k = g_pose[STAND]; k; k = Parent(k)) g_body = k;
     return true;
 }
 
@@ -211,7 +282,6 @@ static int WithPistol(int q, bool back) {
     case RUN:
     case RUNL:
     case RUNR:
-    case RUNSHOOT:
         return back ? q : GRUN;
     case CRUN:
     case CRUNL:
@@ -239,6 +309,12 @@ static u32 Borrow(u32 e) {
     return Tree(e);
 }
 
+// A player was hit from this direction.
+void Flinch(int n, const float* dir) {
+    float from = dir ? atan2f(-dir[1], -dir[0]) * 57.29578f - PsAngles(Ps(Ent(n)))[1] : 0;
+    g_flinch[n] = HITFRONT + ((int)floorf(from / 90 + 0.5f) & 3);
+}
+
 // Each server frame.
 void Animate() {
 
@@ -246,6 +322,7 @@ void Animate() {
         u32 tree;
         int pose, state, shot, begin, last, held;
         float rate, pitch, v, at;
+        int over, ms, air, flinch; // the upper body's pose, how long the weapon's action takes, since when in the air
     } s[2];
 
     int now = g_time;
@@ -260,6 +337,8 @@ void Animate() {
             a.tree = t;
             a.pose = -1;
             a.shot = -10000;
+            a.over = -1;
+            a.air = a.flinch = 0;
         }
         a.last = now;
         int st = PsWeaponState(p), fl = PsFlags(p);
@@ -271,39 +350,71 @@ void Animate() {
         if (st == 3) a.shot = now;
         if (fired) a.begin = now;
         bool shoot = now - a.shot < 300, autof = st == 3 && now - a.begin > 250;
-        bool reload = st >= 5 && st <= 9, melee = st == 10 || st == 11, grenade = st >= 12;
+        bool reload = st >= 5 && st <= 9, melee = st == 10 || st == 11, grenade = st >= 12 && st <= 16;
+        bool bolt = st == 4;
+        // rounds that go in one by one (7: the start of that) have no fixed time
+        if (st != a.state && !(reload && a.state >= 5 && a.state <= 9)) a.ms = st == 7 ? 0 : PsWeaponTime(p);
         a.state = st;
-        int q;
+        int w = PsWeapon(p);
+        u32 def = w ? WeaponDef(w) : 0;
+        bool pistol = def && G(int, def + 0x7c) == 4;
+        bool gun = PsSeat(p) & 0x300, ladder = fl & 0x20;
+        a.air = PsGround(p) != (int)NOBODY || ladder || gun || prone || Link(e) ? 0 : a.air ? a.air : now;
+        bool air = a.air && now - a.air >= 100 && g_pose[AIR] >= 0;
+        int way = side ? l > 0 ? 2 : 3 : f < 0 ? 1 : 0; // forward, back, left, right, as the poses are listed
+        int q, over = -1;
         float rate = 1;
         if (g_down[n])
             q = DOWN;
-        else if (prone) {
-            q = move ? CRAWL : reload ? PRELOAD : autof ? PAUTO : shoot ? PSHOOT : PRONE;
-            if (move) rate = v / 25;
-        } else if (crouch) {
-            q = grenade  ? CTHROW
-                : move   ? side    ? l > 0 ? CRUNL : CRUNR
-                           : f < 0 ? CRUNB
-                                   : CRUN
+        else if (gun) {
+            bool fire = PsButtons(p) & 1;
+            q = prone ? fire ? PMGSHOOT : PMGAIM : fire ? MGSHOOT : MGAIM;
+        } else if (ladder) {
+            float up = PsVelocity(p)[2];
+            q = up < -5 && g_pose[DESCEND] >= 0 ? DESCEND : g_pose[CLIMB] >= 0 ? CLIMB : WALK;
+            rate = fabsf(up) / 60;
+        } else if (prone) {
+            q = reload ? PRELOAD : autof ? PAUTO : bolt ? PBOLT : shoot ? PSHOOT : move ? CRAWL : PRONE;
+            if (q == CRAWL) rate = v / 25;
+        } else if (melee)
+            q = crouch ? CMELEE : MELEE;
+        else if (grenade)
+            q = crouch ? CTHROW : THROW;
+        else if (air)
+            q = AIR;
+        else if (crouch) {
+            q = move     ? (shoot ? CRUNSHOOT : CRUN) + way
                 : reload ? CRELOAD
                 : autof  ? CAUTO
+                : bolt   ? CBOLT
                 : shoot  ? CSHOOT
                          : CROUCH;
-            if (move && !grenade) rate = v / 120;
-        } else if (melee)
-            q = MELEE;
-        else if (grenade)
-            q = THROW;
-        else if (move) {
-            q = side ? l > 0 ? RUNL : RUNR : f < 0 ? RUNB : shoot ? RUNSHOOT : v < 100 ? WALK : RUN;
+            if (move) rate = v / 120;
+        } else if (move) {
+            q = shoot ? way ? RUNSHOOTB + way - 1 : RUNSHOOT : way ? RUN + way : v < 100 ? WALK : RUN;
             rate = v / (q == WALK ? 60 : 180);
         } else
-            q = reload ? RELOAD : autof ? AUTO : shoot ? SHOOT : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM : STAND;
-        int w = PsWeapon(p);
-        u32 def = w ? WeaponDef(w) : 0;
+            q = reload                                   ? RELOAD
+                : autof                                  ? AUTO
+                : bolt                                   ? BOLT
+                : shoot                                  ? SHOOT
+                : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM
+                                                         : STAND;
+        bool free = !g_down[n] && !gun && !ladder && !prone && !melee && !grenade && w;
+        if (free && reload && (move || air))
+            over = !pistol ? OVERRELOAD : crouch ? OVERGCRELOAD : OVERGRELOAD;
+        else if (free && !pistol && ((bolt && (move || air)) || st == 1))
+            over = OVERBOLT; // also the hand on a weapon just taken out
+        if (over >= 0 && g_pose[over] < 0) over = -1;
+        if (over == OVERRELOAD || over == OVERGRELOAD || over == OVERGCRELOAD) {
+            // the legs run on without the shooting pose's arms
+            if (q >= CRUNSHOOT && q <= CRUNSHOOTR) q += CRUN - CRUNSHOOT;
+            if (q == RUNSHOOT) q = RUN;
+            if (q >= RUNSHOOTB && q <= RUNSHOOTR) q += RUNB - RUNSHOOTB;
+        }
         float to = 0;
         // a pistol
-        if (def && G(int, def + 0x7c) == 4) {
+        if (pistol) {
             int u = WithPistol(q, f < 0 && !side);
             if (g_pose[u] >= 0) {
                 q = u;
@@ -321,7 +432,11 @@ void Animate() {
                 }
             }
         }
+        if (ladder && !g_down[n]) // to the rungs
+            to = atan2f(-PsLadder(p)[1], -PsLadder(p)[0]) * 57.29578f - PsAngles(p)[1];
         g_turn[n] = remainderf(g_turn[n] + remainderf(to - g_turn[n], 360) * 0.35f, 360);
+        if (g_pose[q] < 0 && q >= RUNSHOOTB && q <= RUNSHOOTR) q += RUNB - RUNSHOOTB;
+        if (g_pose[q] < 0 && q >= CRUNSHOOT && q <= CRUNSHOOTR) q += CRUN - CRUNSHOOT;
         if (g_pose[q] < 0) q = prone ? PRONE : crouch && g_pose[CROUCH] >= 0 ? CROUCH : STAND;
         // nothing else has moved this body's animation on
         bool still = a.pose < 0 || TimeOf(t, g_pose[a.pose]) == a.at;
@@ -333,11 +448,18 @@ void Animate() {
         } else
             a.held = 0;
         a.v = v;
-        rate = rate < 0.5f ? 0.5f : rate > 1.6f ? 1.6f : rate;
-        bool fresh =
-            q != a.pose || (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT || q == GSHOOT || q == GCSHOOT));
-        if (fresh || fabsf(rate - a.rate) > 0.15f) {
-            Knob(t, g_pose[q], g_body, fired ? 0.05f : 0.2f, rate, fresh && fired);
+        bool act = q == RELOAD || q == CRELOAD || q == PRELOAD || q == GRELOAD || q == GCRELOAD;
+        if (act || q == BOLT || q == CBOLT || q == PBOLT) rate = Fit(g_pose[q], a.ms);
+        float least = ladder ? 0 : 0.5f;
+        rate = rate < least ? least : rate > 1.6f ? 1.6f : rate;
+        // round after round
+        bool again = act && q == a.pose && TimeOf(t, g_pose[q]) > 0.97f;
+        bool fresh = q != a.pose || again ||
+                     (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT || q == GSHOOT || q == GCSHOOT));
+        bool restart = fresh && (fired || again || melee || grenade || act || q == AIR);
+        bool legs = fresh || fabsf(rate - a.rate) > 0.15f || (rate == 0) != (a.rate == 0);
+        if (legs) {
+            Knob(t, g_pose[q], g_body, fired ? 0.05f : 0.2f, rate, restart);
             Blend(t, g_body, 1, 0);
             a.pose = q;
             a.rate = rate;
@@ -350,6 +472,30 @@ void Animate() {
             Blend(t, g_up[q], w < 0 ? -w : 0, 0.1f);
             Blend(t, g_low[q], w > 0 ? w : 0, 0.1f);
             Blend(t, g_pose[q], 1 - fabsf(w) + 0.01f, 0.1f);
+        }
+        // the game's own way to reload on the run: the legs' pose counts little where the upper body has one
+        bool changed = over != a.over, more = over >= 0 && over != OVERBOLT && TimeOf(t, g_pose[over]) > 0.97f;
+        if (over >= 0 && (changed || legs || more)) {
+            int arms = Parent(g_pose[over]);
+            if (changed || more) Knob(t, g_pose[over], arms, 0.1f, Fit(g_pose[over], a.ms), 1);
+            Blend(t, arms, 1, 0.1f);
+        } else if (changed)
+            Blend(t, Parent(g_pose[a.over]), 0, 0.2f);
+        if ((changed || (legs && over >= 0)) && Branch(g_pose[q]) != g_pose[q])
+            Blend(t, Branch(g_pose[q]), over >= 0 ? 0.1f : 1, 0.1f);
+        a.over = over;
+        if (int hit = g_flinch[n]) {
+            g_flinch[n] = 0;
+            if (g_pose[hit] >= 0 && !g_down[n]) {
+                Knob(t, g_pose[hit], Parent(g_pose[hit]), 0.05f, 1, 1);
+                a.flinch = now + 150;
+            }
+        }
+        if (a.flinch) {
+            int pain = Parent(g_pose[HITFRONT]);
+            bool on = now < a.flinch;
+            Blend(t, pain, on ? 0.3f : 0, on ? 0.08f : 0.3f);
+            if (!on) a.flinch = 0;
         }
         if (still) Advance(t, 0.05f);
         a.at = TimeOf(t, g_pose[q]);

@@ -73,10 +73,13 @@ inline u32& Tree(u32 e) { return G(u32, e + 0x1f4); } // the running animations
 
 // ---- the player state, and the command (Cmd...) and settings the game keeps behind it
 inline int& PsTime(u32 p) { return G(int, p); }
-inline u32& PsFlags(u32 p) { return G(u32, p + 0xc); } // 1: prone, 2: crouched, 0x10000000: view held by a vehicle
+inline u32& PsFlags(u32 p) { return G(u32, p + 0xc); } // 1: prone, 2: crouched, 0x20: on a ladder, 0x10000000: view held by a vehicle
 inline float* PsOrigin(u32 p) { return (float*)(p + 0x14); }
 inline float* PsVelocity(u32 p) { return (float*)(p + 0x20); }
+inline int& PsWeaponTime(u32 p) { return G(int, p + 0x34); } // ms until the weapon has done what it does
 inline int* PsTurn(u32 p) { return (int*)(p + 0x54); } // what is added to the mouse's angles
+inline int& PsGround(u32 p) { return G(int, p + 0x60); } // the entity underfoot, 0x7ff: in the air
+inline float* PsLadder(u32 p) { return (float*)(p + 0x64); } // away from the ladder
 inline u32& PsSeat(u32 p) { return G(u32, p + 0x7c); } // on a gun (0x300), in a vehicle (0x60000)
 inline int& PsOffhand(u32 p) { return G(int, p + 0xac); }
 inline int& PsWeapon(u32 p) { return G(int, p + 0xb0); }

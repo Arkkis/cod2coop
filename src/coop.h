@@ -68,6 +68,7 @@ void HookCheckpoints();
 
 // ---- body.cpp: the players' bodies, seen from outside
 void Animate();
+void Flinch(int n, const float* dir);
 void Hands(int n);
 void Share();
 void Sample(int k);
