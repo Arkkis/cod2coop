@@ -1,0 +1,257 @@
+// The other player's name above their head, and markers: a tap on the co-op key marks what the player looks at, for
+// both. Holding it brings player 2 to the host. The host decides; each game draws for itself, every picture.
+#define WIN32_LEAN_AND_MEAN
+#include "coop.h"
+#include <windows.h>
+#include <algorithm>
+#include "../core/shared/coop_os.h"
+
+static const int HOLD = 2000, STAYS = 12000; // ms
+
+struct Marker {
+    bool on;
+    float at[3];
+    int ent; // the soldier it stays on, or 0
+};
+
+struct Mate {
+    float at[3];
+    int down; // 1: player 1, 2: player 2, 4: the guest plays
+};
+
+// Both sides: what is shown. The guest's comes from the host.
+static Marker g_mark[2];
+static Mate g_mate;
+
+// ---- the key
+
+static int g_key;        // Windows' number of it; 0: none
+static DWORD g_pressTil; // cmd.txt, for tests: held until then
+
+static void ReadKey() {
+    char k[16];
+    CoopIniString("coop", "key", "T", k, sizeof k);
+    k[strcspn(k, " \t;")] = 0; // a remark on the same line
+    int f = 0;
+    if ((k[0] == 'F' || k[0] == 'f') && sscanf(k + 1, "%d", &f) == 1 && f >= 1 && f <= 12)
+        g_key = VK_F1 + f - 1;
+    else if (isalnum((u8)k[0]) && !k[1])
+        g_key = toupper(k[0]);
+}
+
+// Not while the player types, is in a menu, or in another window.
+bool CoopKey() {
+    if (g_pressTil && (int)(g_pressTil - GetTickCount()) > 0) return true;
+    if (!g_key || g_catcher || !(GetAsyncKeyState(g_key) & 0x8000)) return false;
+    DWORD p = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &p);
+    return p == GetCurrentProcessId();
+}
+
+void CoopPress(int ms) {
+    g_pressTil = (GetTickCount() + ms) | 1;
+}
+
+// ---- host
+
+static int g_markEnd[2];
+
+static void Mark(int n) {
+    struct {
+        float frac;
+        u8 a[0x18];
+        u16 ent;
+        u8 b[0x62];
+    } r = {};
+
+    u32 e = Ent(n), p = Ps(e), ride = Rides(e);
+    float eye[3], to[3], none[3] = {}, yaw = PsAngles(p)[1] * 0.0174533f, pitch = PsAngles(p)[0] * 0.0174533f;
+    CallA(0x4e8b70, e, (u32)eye);
+    to[0] = eye[0] + 10000 * cosf(pitch) * cosf(yaw);
+    to[1] = eye[1] + 10000 * cosf(pitch) * sinf(yaw);
+    to[2] = eye[2] - 10000 * sinf(pitch);
+    // through both players: the partner is often right in front
+    int was[2] = {(int)Contents(E0), (int)Contents(E1)};
+    Contents(E0) = Contents(E1) = 0;
+    ((void(__cdecl*)(void*, const float*, float*, float*, const float*, int, int))G(u32, 0x5a9190 + 12))(
+        &r, eye, none, none, to, ride < NOBODY ? ride : n, 0x280e831);
+    Contents(E0) = was[0];
+    Contents(E1) = was[1];
+    if (r.frac >= 1) return; // the sky
+    Marker& m = g_mark[n];
+    m.on = true;
+    for (int i = 0; i < 3; i++) m.at[i] = eye[i] + (to[i] - eye[i]) * r.frac;
+    u32 hit = r.ent < g_entities ? Ent(r.ent) : 0;
+    bool enemy = hit && Type(hit) == SOLDIER && Health(hit) > 0 && Sentient(hit) && Sentient(E0) &&
+                 G(int, Sentient(hit) + 4) != G(int, Sentient(E0) + 4);
+    m.ent = enemy ? r.ent : 0;
+    g_markEnd[n] = g_time + STAYS;
+    Log("player %d marks %s at %.0f %.0f %.0f", n + 1, enemy ? "an enemy" : "a place", m.at[0], m.at[1], m.at[2]);
+}
+
+static void Regroup() {
+    if (g_down[0] || g_down[1])
+        Say("Help the one who is down first.");
+    else if (Bring())
+        Say("Player 2 is back beside player 1.");
+}
+
+// The key of a player at a time: a tap marks, holding brings player 2.
+void KeyIs(int n, bool held, int time) {
+    static int since[2];
+    static bool done[2];
+    if (since[n] && time < since[n]) since[n] = 0;
+    if (held) {
+        if (!since[n]) {
+            since[n] = time;
+            done[n] = false;
+        } else if (!done[n] && time - since[n] >= HOLD) {
+            done[n] = true;
+            Regroup();
+        }
+    } else if (since[n]) {
+        if (!done[n] && time - since[n] < 700) Mark(n);
+        since[n] = 0;
+    }
+}
+
+static bool g_pressed; // the host's key, between two server frames
+
+void HostKey() {
+    if (CoopKey()) g_pressed = true;
+}
+
+// Each server frame.
+void Tags() {
+    KeyIs(0, g_pressed, g_time);
+    g_pressed = false;
+    char b[96];
+    static std::string sent[2];
+    static u32 link;
+    bool fresh = link != g_restarts;
+    link = g_restarts;
+    for (int n = 0; n < 2; n++) {
+        Marker& m = g_mark[n];
+        u32 e = Ent(m.ent);
+        if (m.on && (g_time > g_markEnd[n] || g_markEnd[n] - g_time > STAYS || (m.ent && (!InUse(e) || Health(e) <= 0))))
+            m.on = false;
+        *b = 0;
+        if (m.on) snprintf(b, sizeof b, "%.0f %.0f %.0f %d", m.at[0], m.at[1], m.at[2], m.ent);
+        if (!fresh && sent[n] == b) continue;
+        sent[n] = b;
+        SendValue(n ? "mark1" : "mark0", b);
+    }
+    // the guest's game knows the host's place only while they could see each other
+    int down = (g_down[0] ? 1 : 0) | (g_down[1] ? 2 : 0) | 4;
+    float *o = Origin(E0), d = 0;
+    for (int i = 0; i < 3; i++) d += fabsf(o[i] - g_mate.at[i]);
+    if (!fresh && d < 80 && down == g_mate.down) return;
+    memcpy(g_mate.at, o, 12);
+    g_mate.down = down;
+    snprintf(b, sizeof b, "%.0f %.0f %.0f %d", o[0], o[1], o[2], down);
+    SendValue("mate", b);
+}
+
+void ClearTags() {
+    g_mark[0].on = g_mark[1].on = false;
+    g_mate.down = 0;
+}
+
+// ---- guest
+
+bool TakeTag(const char* name, const char* v) {
+    if (!strcmp(name, "mate")) {
+        sscanf(v, "%f %f %f %d", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down);
+        return true;
+    }
+    if (strcmp(name, "mark0") && strcmp(name, "mark1")) return false;
+    Marker& m = g_mark[name[4] - '0'];
+    m.on = sscanf(v, "%f %f %f %d", &m.at[0], &m.at[1], &m.at[2], &m.ent) == 4;
+    return true;
+}
+
+// ---- drawing, in both games
+
+// Where this picture shows an entity.
+static bool Shown(int n, float* at) {
+    if (n <= 0 || n >= 1024) return false;
+    u32 c = 0xf7eb80 + n * 0x184;
+    if (!G(u8, c + 0x140)) return false;
+    memcpy(at, (float*)(c + 0x148), 12);
+    return true;
+}
+
+static u32 Bits(float f) {
+    u32 u;
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+static void Text(const char* s, float x, float y, const float* color) {
+    u32 font = G(u32, 0x1107458);
+    if (!font) return;
+    float scale = 0.32f * G(float, 0x793944);
+    int w;
+    __asm__ volatile("pushl %2\n pushl $0\n pushl %1\n call *%0\n addl $12,%%esp"
+                     : "=a"(w)
+                     : "r"(s), "r"(Bits(scale)), "0"(0x4c3720), "S"(font)
+                     : "ecx", "edx", "memory", "cc");
+    // 5: the place counts in the screen's own points
+    u32 args[7] = {(u32)s, 0x7fffffff, Bits(x - w / 2), Bits(y), Bits(scale), (u32)color, 3};
+    u32* p = args;
+    __asm__ volatile("pushl %%ebx\n movl $5,%%ebx\n pushl 24(%%eax)\n pushl 20(%%eax)\n pushl 16(%%eax)\n"
+                     " pushl 12(%%eax)\n pushl 8(%%eax)\n pushl 4(%%eax)\n pushl (%%eax)\n movl $0x4c3790,%%eax\n"
+                     " call *%%eax\n addl $28,%%esp\n popl %%ebx"
+                     : "+a"(p)
+                     : "S"(font), "D"(5)
+                     : "ecx", "edx", "memory", "cc");
+}
+
+// Above a place in the world; outside the view: at the edge of the screen, on its side.
+static void Above(const float* at, float up, const char* name, const float* color) {
+    const float *eye = (float*)0xf79150, *axis = (float*)0xf7915c;
+    float d[3] = {at[0] - eye[0], at[1] - eye[1], at[2] + up - eye[2]}, v[3];
+    for (int i = 0; i < 3; i++) v[i] = d[0] * axis[i * 3] + d[1] * axis[i * 3 + 1] + d[2] * axis[i * 3 + 2];
+    float w = G(int, 0xf79140), h = G(int, 0xf79144);
+    float sx = v[1] / tanf(G(float, 0xf79148) * 0.00872665f), sy = v[2] / tanf(G(float, 0xf7914c) * 0.00872665f);
+    float depth = v[0], side = std::max(fabsf(sx), fabsf(sy));
+    bool behind = depth < 1;
+    if (behind) depth = std::max(1.f, side);
+    float x = w / 2 * (1 - sx / depth), y = behind ? h : h / 2 * (1 - sy / depth); // behind: at the bottom
+    x = std::min(w * 0.94f, std::max(w * 0.06f, x));
+    y = std::min(h * 0.85f, std::max(h * 0.08f, y));
+    char b[64];
+    int away = (int)(sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / 39.37f);
+    if (away > 5)
+        snprintf(b, sizeof b, "%s  %d m", name, away);
+    else
+        snprintf(b, sizeof b, "%s", name);
+    Text(b, G(int, 0xf79138) + x, G(int, 0xf7913c) + y, color);
+}
+
+void DrawTags() {
+    static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1}, kEnemy[4] = {1, 0.3f, 0.2f, 0.9f},
+                       kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
+    if (!NetUp() || !(g_mate.down & 4)) return;
+    float at[3];
+    // each game shows the other player as entity 1
+    if (!Shown(1, at)) memcpy(at, g_host ? Origin(E1) : g_mate.at, 12);
+    bool down = g_mate.down & (g_host ? 2 : 1);
+    Above(at, down ? 30 : 80, down ? (g_host ? "Player 2 is down" : "Player 1 is down") : g_host ? "Player 2" : "Player 1",
+          down ? kDown : kMate);
+    for (Marker& m : g_mark) {
+        if (!m.on) continue;
+        bool body = m.ent && Shown(m.ent, at);
+        Above(body ? at : m.at, body ? 80 : 10, m.ent ? "Enemy" : "Here", m.ent ? kEnemy : kPlace);
+    }
+}
+
+static void __cdecl HostDraw() {
+    DrawTags();
+    ((void(__cdecl*)())0x4bf8b0)();
+}
+
+void HookTags() {
+    ReadKey();
+    if (g_host) HookCall(0x4bfabe, (void*)HostDraw); // the guest's: AimDraw
+}

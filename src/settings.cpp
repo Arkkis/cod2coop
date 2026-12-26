@@ -80,6 +80,7 @@ static void __cdecl AimSet(int i, const char* s) {
 
 // Guest: the host's pair came with the mission's config strings, ours goes in its place.
 static void __cdecl AimDraw() {
+    DrawTags();
     if (g_aim[0].empty()) return;
     char num[4];
     const char* v[2] = {num, 0};
@@ -105,7 +106,7 @@ void TakeValue(const Bytes& b) {
     if (b.empty() || b.back()) return;
     const char* n = (char*)&b[0];
     size_t l = strlen(n) + 1;
-    if (l >= b.size()) return;
+    if (l >= b.size() || TakeTag(n, n + l)) return;
     if (!strcmp(n, "aim0") || !strcmp(n, "aim1")) {
         g_aim[n[3] - '0'] = n + l;
         return;
@@ -121,7 +122,7 @@ void TakeValue(const Bytes& b) {
         }
 }
 
-static void SendValue(const char* name, const std::string& value) {
+void SendValue(const char* name, const std::string& value) {
     Bytes b(name, name + strlen(name) + 1);
     b.insert(b.end(), value.c_str(), value.c_str() + value.size() + 1);
     NetSendReliable('V', b);

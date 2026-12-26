@@ -103,6 +103,10 @@ static void Script() {
             CoopHurt(n, h);
             continue;
         }
+        if (!strncmp(l, "coopkey ", 8)) {
+            CoopPress(atoi(l + 8));
+            continue;
+        }
         if (!strncmp(l, "coopwin ", 8)) {
             CoopWin(l + 8);
             continue;

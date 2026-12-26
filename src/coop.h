@@ -35,6 +35,7 @@ void Face(u32 ps, const float* angles); // turns a player whose mouse stands som
 void Look();                            // the guest looks the same way as the host
 u32 HostTank();
 void Follow(); // each server frame
+bool Bring();  // the guest beside the host; false: they are on one ride already, or there is no room
 void HookPlace();
 
 // ---- health.cpp: down and up again, the hurt screen, messages
@@ -71,8 +72,25 @@ void Share();
 void Sample(int k);
 void Smooth(int k);
 
+// ---- lag.cpp: player 2's shots count in the picture they aimed at
+void SeenAt(int time); // the time in their picture, with each command
+void Remember();       // each server frame
+void HookLag();
+
+// ---- tag.cpp: the other player's name, markers and the co-op key
+static const u32 KEYBIT = 0x40000000; // the guest's co-op key among the buttons of a command
+bool CoopKey();                       // held now
+void HostKey();                       // each picture
+void KeyIs(int n, bool held, int time);
+void Tags(); // each server frame
+void ClearTags();
+bool TakeTag(const char* name, const char* value); // from the host
+void DrawTags();
+void HookTags();
+
 // ---- settings.cpp: settings and aim names that the guest is told of
 u32 Dvar(const char* name); // the game's setting, or 0
 void TakeValue(const Bytes& b);
+void SendValue(const char* name, const std::string& value); // to the guest
 void Values(bool link); // link: a new one has begun
 void HookSettings();

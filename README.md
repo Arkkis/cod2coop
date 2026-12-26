@@ -15,7 +15,10 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 2. Friend: **Co-op**, type the code, **Join**. An address works too (UDP port 27015).
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
 
-- A downed player can be revived by the other. When both are down, the last checkpoint loads.
+- A downed player gets up when the other holds USE beside them for three seconds. Left alone, they are back after 45 seconds: player 2 beside player 1,
+  player 1 where they lie. When both are down, the last checkpoint loads.
+- **T**, tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
+- A checkpoint waits while the players are far apart. After ten seconds player 2 is brought to player 1, and the game saves.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
 - A checkpoint made without co-op has no second player in it: the host's mission then starts from its beginning.
@@ -25,9 +28,16 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 Hosting asks the router to open the port (UPnP) and uses a code server for the invite code. `d3d9.ini` beside the game can replace the menu:
 
     [coop]
-    role=host      ; or guest
-    online=1       ; host: make an invite code. 0: address only
-    join=XXXX-XXXX ; guest: the host's invite code, or an address
+    ; host or guest
+    role=host
+    ; host: 1 makes an invite code, 0: address only
+    online=1
+    ; guest: the host's invite code, or an address
+    join=XXXX-XXXX
+    ; host: seconds until a downed player is back without help, 0: never
+    bleedout=45
+    ; each player: the key for marks and for bringing player 2: a letter, a digit or F1 to F12
+    key=T
 
 Logs: `coop.log`, `coop-net.log`.
 
@@ -38,8 +48,8 @@ Logs: `coop.log`, `coop-net.log`.
 - `src/frame.cpp`: a world frame (20 a second) carries only what changed since the newest frame the guest confirmed.
 - `src/net.cpp`: the link, on the GTA co-op mods' transport (`core/`). Frames may be lost; one-off messages arrive once, in order.
 - `src/host.cpp`: player 2 in the host's game, their inputs, and the stream. `src/playback.cpp`: the guest plays it live and sends its inputs.
-- On the host: `src/place.cpp` where player 2 stands and rides, `src/health.cpp` hits, going down and helping up, `src/scripts.cpp` the mission's scripts for two players, `src/checkpoint.cpp` saves and restarts, `src/body.cpp` the players' bodies and weapons, `src/settings.cpp` game settings the mission changes.
-- `src/coop.cpp`: start, menu actions, each frame. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
+- On the host: `src/place.cpp` where player 2 stands and rides, `src/health.cpp` hits, going down and helping up, `src/lag.cpp` player 2's shots land where they saw the target, up to 250 ms ago, `src/scripts.cpp` the mission's scripts for two players, `src/checkpoint.cpp` saves and restarts, `src/body.cpp` the players' bodies and weapons, `src/settings.cpp` game settings the mission changes.
+- `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
 
 ## Test
 - `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission.

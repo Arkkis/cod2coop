@@ -3,9 +3,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <algorithm>
+#include "../core/shared/coop_os.h"
 
 bool g_down[2];
-static int g_help[2];
+static int g_help[2], g_lain[2]; // ms: helped, and down
+static int g_bleedout;           // ms until a downed player gets up without help; 0: never
 int g_maxHealth[2];
 typedef void(__cdecl* Die)(u32, u32, u32, int, int, int, float*, int);
 static Die oDie;
@@ -29,7 +32,7 @@ void Say(const char* s) {
 void Up(int n, int health) {
     u32 e = Ent(n);
     g_down[n] = false;
-    g_help[n] = 0;
+    g_help[n] = g_lain[n] = 0;
     Flags(e) &= ~0x25u;
     Health(e) = health;
 }
@@ -55,7 +58,7 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
         return;
     }
     g_down[n] = true;
-    g_help[n] = 0;
+    g_help[n] = g_lain[n] = 0;
     Health(e) = 1;
     Flags(e) = (Flags(e) & ~0x20u) | 5; // no more damage, no target for the enemy
     Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
@@ -139,7 +142,8 @@ static void __cdecl hDamaged(u32 e, u32 by, u32 who, float* dir, float* at, int 
 }
 
 // Whoever is down gets up when the other one has held USE beside them for three seconds. On a ride nobody can get to
-// the other, so it passes by itself.
+// the other, so it passes by itself. Left alone for the time in g_bleedout, player 2 comes back beside player 1, and
+// player 1 gets up where they are: the mission follows them.
 static void HelpUp(int dt) {
     for (int n = 0; n < 2; n++) {
         u32 e = Ent(n), p = Ps(e), q = Ps(Ent(!n));
@@ -159,6 +163,10 @@ static void HelpUp(int dt) {
         if (g_help[n] >= 3000) {
             Up(n, g_maxHealth[n] / 2);
             Say(n ? "Player 2 is back up." : "Player 1 is back up.");
+        } else if (g_help[n] == 0 && g_bleedout && (g_lain[n] += dt) >= g_bleedout) {
+            Up(n, g_maxHealth[n] / 2);
+            if (n) Bring();
+            Say(n ? "Player 2 is back beside player 1." : "Player 1 is back up.");
         }
     }
 }
@@ -324,6 +332,9 @@ __asm__(".globl _CmdEntry\n"
         " ret\n");
 
 void HookHealth() {
+    char s[16];
+    CoopIniString("coop", "bleedout", "45", s, sizeof s);
+    g_bleedout = std::max(0, atoi(s)) * 1000;
     HookCall(0x4e7f32, (void*)CmdEntry);
     HookCall(0x4f33ef, (void*)BlurHook);
     HookCall(0x4e8ec8, (void*)BlurHook);

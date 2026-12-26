@@ -299,6 +299,23 @@ static void __cdecl hRide(u32 ent) {
     }
 }
 
+bool Bring() {
+    if (u32 t = g_tank ? HostTank() : 0) {
+        float o[3];
+        if (!TankSpot(t, o)) return false;
+        LeaveTank();
+        return GiveTank(t);
+    }
+    if (Link(E0) || Link(E1)) return false;
+    // off a machine gun
+    u32 p = Ps(E1), gun = PsGunEnt(p);
+    if ((PsSeat(p) & 0x300) && gun < NOBODY && Rides(Ent(gun)) == Number(E1)) CallDI(0x51b3d0, Ent(gun));
+    memset(PsVelocity(p), 0, 12);
+    Place();
+    Look();
+    return true;
+}
+
 // Each server frame.
 void Follow() {
     if (Tank()) return;

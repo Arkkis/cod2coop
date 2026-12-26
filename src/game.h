@@ -23,7 +23,8 @@ bool CoopWrite(const void* p, int n, int h);    // the game writes a file; true:
 bool CoopRead(void* p, int n, int h, int* got); // the game reads a file; true: answered from the network
 void CoopWin(const char* next);                 // for tests, from cmd.txt: ends the mission ...
 void CoopKill(int n);                           // ... kills a player ...
-void CoopHurt(int n, int health);               // ... or leaves them this much health
+void CoopHurt(int n, int health);               // ... leaves them this much health ...
+void CoopPress(int ms);                         // ... or holds this player's co-op key
 
 // ---- menu.cpp
 int __cdecl MenuOpen(const char* name, int* h, int a, int b);
@@ -98,6 +99,7 @@ inline u32 WeaponDef(int w) { return G(u32, 0x1c64548 + w * 4); }
 // ---- the game's globals
 #define g_recording G(u8, 0x617dbe)
 #define g_demoFile G(int, 0x617e00)
+#define g_catcher G(int, 0x617f04) // who takes the keys: 0: the mission, 1: the console, others: menus
 #define g_connState G(int, 0x5d5680) // 0: main menu, 1: film, 4: in a mission
 #define g_demoPlaying G(u8, 0x617dbc)
 #define g_time G(int, 0x1c60534) // the server's

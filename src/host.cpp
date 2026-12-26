@@ -139,8 +139,10 @@ static void GuestInputs() {
         Park();
         return;
     }
+    Remember();
     Follow();
     Downed();
+    Tags();
     Sentients();
     static u32 n, old;
     u8 c[INPUTSZ];
@@ -150,6 +152,9 @@ static void GuestInputs() {
             if (old++ % 100 == 0) Log("a command from before the restart left out");
             continue;
         }
+        KeyIs(1, *(u32*)(c + 4) & KEYBIT, *(int*)c);
+        *(u32*)(c + 4) &= ~KEYBIT;
+        SeenAt(*(int*)c);
         // the mouse has turned while their game started, and on a ride the game sets it back: keep the view they were
         // given
         if (g_first) {
@@ -249,6 +254,7 @@ static void __cdecl hConnect(int n) {
     ConnectGuest();
     g_joined = false;
     g_down[0] = g_down[1] = false;
+    ClearTags();
     if (g_streaming) HostLink();
     Log("both players connected, storage %x", g_clients);
 }
@@ -373,6 +379,7 @@ void HostLink() {
 }
 
 void HostFrame() {
+    HostKey();
     if (g_note && g_connState == 4 && GetTickCount() - g_note > 15000) {
         g_note = 0;
         Say("That checkpoint was made without co-op, so the mission starts from its beginning.");

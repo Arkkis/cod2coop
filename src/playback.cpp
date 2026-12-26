@@ -299,7 +299,10 @@ static void SendInputs() {
     if (now - sent > 32) sent = now;
     while (sent != now) {
         sent++;
-        NetSendInput((u8*)0x621590 + (sent & 63) * INPUTSZ);
+        u8 c[INPUTSZ];
+        memcpy(c, (u8*)0x621590 + (sent & 63) * INPUTSZ, INPUTSZ);
+        if (CoopKey()) *(u32*)(c + 4) |= KEYBIT;
+        NetSendInput(c);
     }
 }
 
