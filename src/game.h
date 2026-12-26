@@ -9,6 +9,7 @@ void Log(const char* f, ...);
 bool Poke(u32 a, const void* p, int n);
 void* Hook(u32 a, void* to, int n, const char* expect); // returns a trampoline to the original
 bool HookCall(u32 site, void* to);
+void Imm(u32 a, u32 was, u32 to); // replaces a number inside an instruction
 
 // ---- engine.cpp
 typedef int(__cdecl* FileIO)(void*, int, int);

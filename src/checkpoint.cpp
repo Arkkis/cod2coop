@@ -1,0 +1,195 @@
+// Checkpoints: the game's save holds player 1 only. Player 2 is kept beside it, found again by mission, time and place.
+#define WIN32_LEAN_AND_MEAN
+#include "coop.h"
+#include <windows.h>
+
+struct Kept {
+    char map[64];
+    int time, health;
+    float host[3], at[3], look[3];
+    u8 ps[PSSZ];
+};
+
+static std::vector<Kept> g_kept;
+bool g_loaded;
+static const char* const KEPT = "main/coop-saves.dat";
+static const u32 KEPTID = 0x31504f43;
+
+static void ReadKept() {
+    static bool once;
+    if (once) return;
+    once = true;
+    FILE* f = fopen(KEPT, "rb");
+    if (!f) return;
+    u32 id = 0;
+    static Kept k;
+    if (fread(&id, 4, 1, f) == 1 && id == KEPTID)
+        while (g_kept.size() < 40 && fread(&k, sizeof k, 1, f) == 1) {
+            k.map[63] = 0;
+            g_kept.push_back(k);
+        }
+    fclose(f);
+}
+
+const char* MapName() {
+    u32 v = Dvar("mapname");
+    return v ? G(char*, v + 8) : "";
+}
+
+static u32 g_hidden, g_hideLink;
+
+static void KeepIt() {
+    if (!g_joined) return;
+    ReadKept();
+    static Kept k;
+    memset(&k, 0, sizeof k);
+    u32 p0 = Ps(E0), p1 = Ps(E1);
+    if (!p0 || !p1) return;
+    snprintf(k.map, sizeof k.map, "%s", MapName());
+    k.time = g_time;
+    k.health = g_down[1] ? g_maxHealth[1] / 2 : Health(E1);
+    memcpy(k.host, PsOrigin(p0), 12);
+    memcpy(k.at, PsOrigin(p1), 12);
+    memcpy(k.look, PsAngles(p1), 12);
+    memcpy(k.ps, (void*)p1, PSSZ);
+    for (size_t i = 0; i < g_kept.size(); i++)
+        if (!strcmp(g_kept[i].map, k.map) && g_kept[i].time == k.time) {
+            g_kept.erase(g_kept.begin() + i);
+            break;
+        }
+    if (g_kept.size() >= 40) g_kept.erase(g_kept.begin());
+    g_kept.push_back(k);
+    if (FILE* f = fopen(KEPT, "wb")) {
+        fwrite(&KEPTID, 4, 1, f);
+        fwrite(g_kept.data(), sizeof(Kept), g_kept.size(), f);
+        fclose(f);
+    }
+    Log("checkpoint in %s at %d: player 2 kept with health %d", k.map, k.time, k.health);
+}
+
+extern "C" {
+u32 keepRet;
+
+void __cdecl Keep() {
+    KeepIt();
+    g_hidden = Ps(E1);
+    Ps(E1) = 0;
+    if (g_tank) {
+        InUse(g_tank) = 0;
+        g_hideLink = Link(E1);
+        Link(E1) = 0;
+        Rides(E1) = 0x7ff;
+    }
+} // the game is about to write a save, and refuses one with a second player
+
+void __cdecl KeepEnd() {
+    Ps(E1) = g_hidden;
+    if (g_tank) {
+        InUse(g_tank) = 1;
+        Link(E1) = g_hideLink;
+        Rides(E1) = TankNo();
+    }
+}
+}
+
+extern "C" void __cdecl Loaded() {
+    g_loaded = true;
+    g_tank = 0;
+}
+
+// The game's own fault: a cover point can stay taken after its owner is gone, and the next soldier who asks for it
+// crashes the game. Such a point is free.
+extern "C" void CoverEntry();
+__asm__(".globl _CoverEntry\n_CoverEntry:\n testl %eax,%eax\n jz 1f\n pushl $0x5191a0\n1: ret\n");
+extern "C" {
+void KeepEntry();
+void LoadEntry();
+}
+__asm__(".globl _KeepEntry\n_KeepEntry:\n pushal\n call _Keep\n popal\n popl _keepRet\n pushl $1f\n pushl $0x4e3ef0\n "
+        "ret\n1: pushl _keepRet\n pushal\n call _KeepEnd\n popal\n ret\n.globl _LoadEntry\n_LoadEntry:\n pushal\n call "
+        "_Loaded\n popal\n pushl $0x4e5460\n ret\n");
+static const Kept* g_back; // what player 2 gets back when they come in
+
+void FindKept() {
+    ReadKept();
+    g_back = 0;
+    u32 p0 = Ps(E0);
+    for (auto& k : g_kept)
+        if (!strcmp(k.map, MapName()) && abs(k.time - g_time) <= 100 &&
+            fabsf(k.host[0] - PsOrigin(p0)[0]) + fabsf(k.host[1] - PsOrigin(p0)[1]) < 64)
+            g_back = &k;
+    Log("save of %s at %d loaded, player 2 %s", MapName(), g_time, g_back ? "was kept" : "was not in it");
+}
+
+static void Return() {
+    u32 p0 = Ps(E0), p1 = Ps(E1);
+    const Kept& k = *g_back;
+    memcpy((void*)p1, k.ps, PSSZ);
+    G(int, p1) = G(int, p0);
+    PsFlags(p1) &= 0xefffffff;
+    G(u32, p1 + 0xa8) = 1;
+    for (int i = 0; i < 3; i++)
+        PsTurn(p1)[i] = ((int)(k.look[i] * 65536 / 360) - PsMouse(p1)[i]) & 0xffff;
+    float o[3];
+    memcpy(o, k.at, 12);
+    CallA(0x4e8890, E1, (u32)o);
+    g_place = false;
+    Health(E1) = k.health;
+    Log("player 2 back at %.0f %.0f %.0f with health %d", o[0], o[1], o[2], k.health);
+    g_back = 0;
+}
+
+void Join(bool all) {
+    u32 e0 = E0, e1 = E1, p0 = Ps(e0), p1 = Ps(e1);
+    float* o = PsOrigin(p0);
+    if (all) {
+        Flags(e1) &= ~5u;
+        memcpy((void*)p1, (void*)p0, PSSZ);
+        G(u32, p1 + 0xa8) = 1;
+        Look();
+        g_place = true;
+        if (g_restarts) {
+            Tell("time_slow 0 1 1");
+            Tell("snd_fade 1 0");
+            Tell("clear_blur");
+            Tell("closedeadscreen");
+        } /* the guest's game still shows the failed mission */
+        g_red = g_redEnd = 0;
+        for (int i = 0; i < 2; i++) {
+            g_down[i] = false;
+            g_maxHealth[i] = Health(Ent(i));
+        }
+        Log("health %d %d", g_maxHealth[0], g_maxHealth[1]);
+        if (g_back) Return();
+    } // same weapons and stance as the host's player
+    float best = 1e18f;
+    u32 from = 0;
+    for (int i = 2; i < g_entities; i++) {
+        u32 e = Ent(i);
+        if (!InUse(e) || G(u8, e) != 9 || !Model(e)) continue;
+        float dx = Origin(e)[0] - o[0], dy = Origin(e)[1] - o[1], d = dx * dx + dy * dy;
+        if (d < best) {
+            best = d;
+            from = e;
+        }
+    }
+    if (from) {
+        CopyModel(e0, from);
+        CopyModel(e1, from);
+    }
+    u32 q = all ? p1 : p0;
+    if (int w = PsWeapon(q) ? PsWeapon(q) : PsWanted(p0))
+        if (all || !PsWanted(p1)) SelectHook(w, 0);
+    if (all && PsOffhand(q)) SelectHook(PsOffhand(q), 1);
+    Log("yaw %.0f", PsAngles(p0)[1]);
+    Log("player 2 in: at %.0f %.0f %.0f, model %u from entity %d, linked %d flags %x, entities %d", o[0], o[1], o[2],
+        Model(e1), from ? EntNo(from) : -1, InWorld(e1), G(u8, e1 + 0xa2), g_entities);
+    g_joined = true;
+    g_first = 60;
+}
+
+void HookCheckpoints() {
+    HookCall(0x4e40a9, (void*)KeepEntry);
+    HookCall(0x4da55a, (void*)LoadEntry);
+    HookCall(0x518f68, (void*)CoverEntry);
+}

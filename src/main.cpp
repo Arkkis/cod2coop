@@ -65,6 +65,14 @@ bool HookCall(u32 site, void* to) {
     return Poke(site, j, 5);
 }
 
+void Imm(u32 a, u32 was, u32 to) {
+    if (G(u32, a) != was) {
+        Log("value at %x differs", a);
+        return;
+    }
+    Poke(a, &to, 4);
+}
+
 // ---- video: back buffer -> raw BGRA frames in a pipe-like file read by ffmpeg
 static const int VFPS = 30;
 static FILE* g_vid;
