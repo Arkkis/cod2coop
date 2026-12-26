@@ -93,7 +93,64 @@ static const char* DvarText(const char* n) {
     return v && G(char*, v + 8) ? G(char*, v + 8) : "";
 }
 
-// The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status and coop_invite.
+// The settings on the Co-op page. d3d9.ini keeps them.
+static std::string g_online, g_bleed, g_keyName;
+
+static std::string Kept(const char* key, const char* def) {
+    char v[64];
+    CoopIniString("coop", key, def, v, sizeof v);
+    v[strcspn(v, " \t;")] = 0; // a remark on the same line
+    return v;
+}
+
+static void ShowSettings() {
+    SetDvar("coop_online", atoi(g_online.c_str()) ? "yes" : "no");
+    SetDvar("coop_bleedout", atoi(g_bleed.c_str()) ? (g_bleed + " seconds").c_str() : "never");
+    SetDvar("coop_key", g_keyName.c_str());
+}
+
+static void LoadSettings() {
+    g_online = Kept("online", "1");
+    g_bleed = Kept("bleedout", "45");
+    g_keyName = Kept("key", "T");
+    if (!isdigit((u8)g_bleed[0])) g_bleed = "45";
+    if (!SetKey(g_keyName.c_str())) g_keyName = "T";
+    SetBleedout(atoi(g_bleed.c_str()));
+    ShowSettings();
+}
+
+// "Change" on the page. what: the setting, or "". The next key that is pressed becomes the co-op key; without one in
+// ten seconds the old one stays.
+static void Change(const std::string& what) {
+    static DWORD til;
+    if (what == "online") {
+        g_online = atoi(g_online.c_str()) ? "0" : "1";
+        CoopIniWrite("coop", "online", g_online.c_str());
+    } else if (what == "bleedout") {
+        int now = atoi(g_bleed.c_str()), next = 0;
+        for (int s : {90, 60, 45, 30, 15})
+            if (s > now) next = s;
+        g_bleed = std::to_string(next);
+        CoopIniWrite("coop", "bleedout", g_bleed.c_str());
+        SetBleedout(next);
+    } else if (what == "key") {
+        til = GetTickCount() + 10000;
+        SetDvar("coop_key", "press a key");
+        return;
+    } else {
+        if (!til) return;
+        std::string k = PressedKey();
+        if (k.empty() && (int)(til - GetTickCount()) > 0) return;
+        til = 0;
+        if (SetKey(k.c_str())) {
+            g_keyName = k;
+            CoopIniWrite("coop", "key", k.c_str());
+        }
+    }
+    ShowSettings();
+}
+
+// The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status, coop_invite and the settings.
 static void CoopMenu() {
     static bool made;
     static char status[256], invite[256], role[8];
@@ -106,8 +163,13 @@ static void CoopMenu() {
         SetDvar("coop_join", to);
         SetDvar("coop_status", "");
         SetDvar("coop_invite", "");
+        LoadSettings();
         return;
     }
+    std::string what = DvarText("coop_do");
+    bool change = what == "online" || what == "bleedout" || what == "key";
+    if (change) SetDvar("coop_do", "");
+    Change(change ? what : "");
     const char* r = g_host ? "host" : g_guest ? "guest" : "none";
     if (strcmp(r, role)) {
         snprintf(role, sizeof role, "%s", r);
@@ -125,7 +187,6 @@ static void CoopMenu() {
         }
         return;
     }
-    std::string what = DvarText("coop_do");
     if (what != "host" && what != "join") return;
     static DWORD left;
     // a mission that already runs has no room for a second player

@@ -49,6 +49,7 @@ void Up(int n, int health);
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
 void Downed(); // each server frame
 void HurtScreen(u32 huds);
+void SetBleedout(int seconds); // until a downed player gets up without help; 0: never
 void HookHealth();
 
 // ---- scripts.cpp: what the mission's scripts ask and do about "the player"
@@ -80,6 +81,8 @@ void HookLag();
 // ---- tag.cpp: the other player's name, markers and the co-op key
 static const u32 KEYBIT = 0x40000000; // the guest's co-op key among the buttons of a command
 bool CoopKey();                       // held now
+bool SetKey(const char* name);
+std::string PressedKey();
 void HostKey();                       // each picture
 void KeyIs(int n, bool held, int time);
 void Tags(); // each server frame

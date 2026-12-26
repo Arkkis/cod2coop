@@ -15,9 +15,9 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 2. Friend: **Co-op**, type the code, **Join**. An address works too (UDP port 27015).
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
 
-- A downed player gets up when the other holds USE beside them for three seconds. Left alone, they are back after 45 seconds: player 2 beside player 1,
+- A downed player gets up when the other holds USE beside them for three seconds. Left alone, they are back after 45 seconds (the host can change this): player 2 beside player 1,
   player 1 where they lie. When both are down, the last checkpoint loads.
-- **T**, tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
+- The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
 - A checkpoint waits while the players are far apart. After ten seconds player 2 is brought to player 1, and the game saves.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
@@ -25,19 +25,10 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 - Both need the same version of the mod; the Co-op page says so if they differ.
 - To play alone again, restart the game.
 
-Hosting asks the router to open the port (UPnP) and uses a code server for the invite code. `d3d9.ini` beside the game can replace the menu:
+Every setting is on the Co-op page: the invite code, the time until a downed player is back, and the co-op key (a letter, a digit or F1 to F12).
+The page keeps them in `d3d9.ini` beside the game.
 
-    [coop]
-    ; host or guest
-    role=host
-    ; host: 1 makes an invite code, 0: address only
-    online=1
-    ; guest: the host's invite code, or an address
-    join=XXXX-XXXX
-    ; host: seconds until a downed player is back without help, 0: never
-    bleedout=45
-    ; each player: the key for marks and for bringing player 2: a letter, a digit or F1 to F12
-    key=T
+Hosting asks the router to open the port (UPnP) and uses a code server for the invite code.
 
 Logs: `coop.log`, `coop-net.log`.
 

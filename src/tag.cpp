@@ -4,7 +4,6 @@
 #include "coop.h"
 #include <windows.h>
 #include <algorithm>
-#include "../core/shared/coop_os.h"
 
 static const int HOLD = 2000, STAYS = 12000; // ms
 
@@ -25,27 +24,42 @@ static Mate g_mate;
 
 // ---- the key
 
-static int g_key;        // Windows' number of it; 0: none
+static int g_key = 'T';  // Windows' number of it
 static DWORD g_pressTil; // cmd.txt, for tests: held until then
 
-static void ReadKey() {
-    char k[16];
-    CoopIniString("coop", "key", "T", k, sizeof k);
-    k[strcspn(k, " \t;")] = 0; // a remark on the same line
+// A letter, a digit or F1 to F12; false: none of these.
+bool SetKey(const char* k) {
     int f = 0;
     if ((k[0] == 'F' || k[0] == 'f') && sscanf(k + 1, "%d", &f) == 1 && f >= 1 && f <= 12)
         g_key = VK_F1 + f - 1;
     else if (isalnum((u8)k[0]) && !k[1])
         g_key = toupper(k[0]);
+    else
+        return false;
+    return true;
+}
+
+static bool OurWindow() {
+    DWORD p = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &p);
+    return p == GetCurrentProcessId();
+}
+
+// The key that is pressed now, by the name SetKey knows, or "".
+std::string PressedKey() {
+    if (!OurWindow()) return "";
+    for (int k = '0'; k <= 'Z'; k++)
+        if (isalnum(k) && (GetAsyncKeyState(k) & 0x8000)) return std::string(1, (char)k);
+    for (int f = 1; f <= 12; f++)
+        if (GetAsyncKeyState(VK_F1 + f - 1) & 0x8000) return "F" + std::to_string(f);
+    return "";
 }
 
 // Not while the player types, is in a menu, or in another window.
 bool CoopKey() {
     if (g_pressTil && (int)(g_pressTil - GetTickCount()) > 0) return true;
-    if (!g_key || g_catcher || !(GetAsyncKeyState(g_key) & 0x8000)) return false;
-    DWORD p = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &p);
-    return p == GetCurrentProcessId();
+    if (g_catcher || !(GetAsyncKeyState(g_key) & 0x8000)) return false;
+    return OurWindow();
 }
 
 void CoopPress(int ms) {
@@ -252,6 +266,5 @@ static void __cdecl HostDraw() {
 }
 
 void HookTags() {
-    ReadKey();
     if (g_host) HookCall(0x4bfabe, (void*)HostDraw); // the guest's: AimDraw
 }

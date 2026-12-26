@@ -4,7 +4,6 @@
 #include "coop.h"
 #include <windows.h>
 #include <algorithm>
-#include "../core/shared/coop_os.h"
 
 bool g_down[2];
 static int g_help[2], g_lain[2]; // ms: helped, and down
@@ -331,10 +330,11 @@ __asm__(".globl _CmdEntry\n"
         " pushl $0x4e7bc0\n"
         " ret\n");
 
+void SetBleedout(int seconds) {
+    g_bleedout = std::max(0, seconds) * 1000;
+}
+
 void HookHealth() {
-    char s[16];
-    CoopIniString("coop", "bleedout", "45", s, sizeof s);
-    g_bleedout = std::max(0, atoi(s)) * 1000;
     HookCall(0x4e7f32, (void*)CmdEntry);
     HookCall(0x4f33ef, (void*)BlurHook);
     HookCall(0x4e8ec8, (void*)BlurHook);

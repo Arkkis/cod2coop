@@ -10,46 +10,62 @@ itemDef { name coop text "Co-op" type ITEM_TYPE_BUTTON style WINDOW_STYLE_EMPTY 
  textalign 0 textscale MAIN_TEXTSCALE textalignx 0 textaligny MAIN_TEXTALIGN_Y textfont UI_FONT_NORMAL forecolor MAIN_FORECOLOR visible 1
  mouseEnter { play "mouse_over"; } action { play "mouse_click"; open coop_popmenu; } }
 )";
+// A line ends after each rect: the game takes two more words of that line as its alignment.
 #define SHOW(role) " dvarTest coop_role showDvar { " role " } "
 #define BUTTON(name, text, x, y, show, act)                                                                            \
     "itemDef { name " name " text \"" text                                                                             \
     "\" type 1 style UI_BUTTON_STYLE textfont UI_FONT_NORMAL textstyle ITEM_TEXTSTYLE_SHADOWED textscale .4 rect " #x  \
-    " " #y " 90 24 "                                                                                                   \
+    " " #y " 90 24\n"                                                                                                  \
     "textalign 1 textalignx 45 textaligny 19 forecolor UI_BUTTON_TEXT_COLOR visible 1" show                            \
     " mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; " act " } }\n"
 #define LINE(what, y, scale, show)                                                                                     \
     "itemDef { name line " what " style 0 textfont UI_FONT_NORMAL textscale " #scale " rect 20 " #y                    \
-    " 300 18 textalign 0 textalignx 0 textaligny 14 forecolor .9 .9 .9 1 visible 1 decoration" show " }\n"
+    " 300 18\ntextalign 0 textalignx 0 textaligny 14 forecolor .9 .9 .9 1 visible 1 decoration" show " }\n"
+#define SETTING(what, label, y, show)                                                                                  \
+    LINE("text \"" label "\"", y, .22, show)                                                                           \
+    "itemDef { name value dvar \"coop_" what "\" style 0 textfont UI_FONT_NORMAL textscale .22 rect 205 " #y           \
+    " 70 18\ntextalign 0 textalignx 0 textaligny 14 forecolor .95 .85 .5 1 visible 1 decoration" show " }\n"           \
+    "itemDef { name change text \"Change\" type 1 style WINDOW_STYLE_EMPTY textfont UI_FONT_NORMAL "                   \
+    "textstyle ITEM_TEXTSTYLE_SHADOWED textscale .24 rect "                                                            \
+    "280 " #y " 50 18\ntextalign 0 textalignx 4 textaligny 14 forecolor UI_BUTTON_TEXT_COLOR visible 1" show           \
+    " mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; setdvar coop_do " what "; } }\n"
 static const char kPage[] =
-    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 140 340 190 focusColor GLOBAL_FOCUSED_COLOR style "
-    "1 border 1 popup onESC { close coop_popmenu; }\n"
-    "itemDef { name back style WINDOW_STYLE_FILLED rect 0 0 340 190 border 1 bordercolor .5 .5 .5 .5 forecolor 1 1 1 1 "
-    "backcolor .08 .08 .06 1 visible 1 decoration }\n"
+    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 110 340 250\n"
+    "focusColor GLOBAL_FOCUSED_COLOR style "
+    "WINDOW_STYLE_FILLED border 1 bordercolor .5 .5 .5 .5 backcolor .08 .08 .06 1 popup onESC { close coop_popmenu; }\n"
     "itemDef { name head text \"Co-op\" style 0 textscale HEADER_SIZE textstyle ITEM_TEXTSTYLE_SHADOWED rect 20 8 300 "
-    "24 textalign 0 textalignx 0 textaligny 20 forecolor POPMENU_HEADER_COLOR visible 1 decoration }\n" LINE(
-        "text \"Host: you play the missions, a friend joins you.\"", 40, .22,
-        SHOW("\"none\"")) BUTTON("host", "Host", 230, 36, SHOW("\"none\""), "setdvar coop_do host;")
-        LINE("text \"Join: type your friend's invite code here.\"", 78, .22,
-             SHOW("\"none\"")) "itemDef { name code type ITEM_TYPE_EDITFIELD text \"Code:\" dvar \"coop_join\" style 1 "
-                               "maxchars 40 maxPaintChars 24 rect 20 100 200 20 border 1 bordercolor .5 .5 .5 .5 "
-                               "textalign 0 textaligny 15 textalignx 8 textscale .27 "
-                               "forecolor .9 .9 .9 1 backcolor .2 .2 .2 .6 visible 1" SHOW(
-                                   "\"none\"") "mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; } "
-                                               "}\n" BUTTON("join", "Join", 230, 98, SHOW("\"none\""),
-                                                            "setdvar coop_do join;") LINE("text \"Your invite code:\"",
-                                                                                          40, .25, SHOW("\"host\""))
-                                                   LINE("dvar \"coop_invite\"", 60, .45, SHOW("\"host\""))
-                                                       LINE("text \"Start or resume a mission. Your friend can join at "
-                                                            "any time.\"",
-                                                            116, .22, SHOW("\"host\""))
-                                                           LINE("text \"The host's mission opens here by itself.\"", 60,
-                                                                .22,
-                                                                SHOW("\"guest\"")) LINE("dvar \"coop_status\"", 92, .22,
-                                                                                        SHOW("\"host\";\"guest\""))
-                                                               LINE("text \"To play alone again, restart the game.\"",
-                                                                    134, .2, SHOW("\"host\";\"guest\""))
-                                                                   BUTTON("close", "Close", 125, 158, "",
-                                                                          "close coop_popmenu;") "}\n";
+    "24\ntextalign 0 textalignx 0 textaligny 20 forecolor POPMENU_HEADER_COLOR visible 1 decoration }\n" LINE(
+        "text \"Host: you play the missions, a friend joins you.\"", 40, .22, SHOW("\"none\""))
+        BUTTON("host", "Host", 230, 36, SHOW("\"none\""), "setdvar coop_do host;") LINE(
+            "text \"Join: type your friend's invite code here.\"", 78, .22,
+            SHOW(
+                "\"none\"")) "itemDef { name code type ITEM_TYPE_EDITFIELD text \"Code:\" dvar \"coop_join\" style 1 "
+                             "maxchars 40 maxPaintChars 24 rect 20 100 200 20\nborder 1 bordercolor .5 .5 .5 .5 "
+                             "textalign 0 textaligny 15 textalignx 8 textscale .27 "
+                             "forecolor .9 .9 .9 1 backcolor .2 .2 .2 .6 visible 1" SHOW(
+                                 "\"none\"") "mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; } "
+                                             "}\n" BUTTON("join", "Join", 230, 98, SHOW("\"none\""),
+                                                          "setdvar coop_do join;") LINE("text \"Your invite code:\"",
+                                                                                        40, .25, SHOW("\"host\""))
+                                                 LINE("dvar \"coop_invite\"", 60, .45, SHOW("\"host\"")) LINE(
+                                                     "text \"Start or resume a mission. Your friend can join at "
+                                                     "any time.\"",
+                                                     116, .22, SHOW("\"host\""))
+                                                     LINE("text \"The host's mission opens here by itself.\"", 60, .22,
+                                                          SHOW("\"guest\"")) LINE("dvar \"coop_status\"", 92, .22,
+                                                                                  SHOW("\"host\";\"guest\""))
+                                                         LINE("text \"To play alone again, restart the game.\"", 192,
+                                                              .2, SHOW("\"host\";\"guest\""))
+                                                             SETTING("online", "Invite code when you host:", 130,
+                                                                     SHOW("\"none\""))
+                                                                 SETTING("bleedout",
+                                                                         "Downed player is back without help after:",
+                                                                         150, SHOW("\"none\";\"host\""))
+                                                                     SETTING(
+                                                                         "key",
+                                                                         "Co-op key (tap: mark, hold: bring player 2):",
+                                                                         170, "") BUTTON("close", "Close", 125, 216, "",
+                                                                                         "close coop_popmenu;") "}\n";
 
 static int g_file;
 static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1;
