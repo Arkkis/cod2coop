@@ -6,24 +6,27 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef std::vector<u8> Bytes;
+static const int INPUTSZ = 48; // a player's command, as the game keeps it
 
-// One world frame, taken apart so that only its changes need to travel
+// One world frame, taken apart so that only its changes need to travel.
+static const int STATESZ = 160; // the engine's entity state
+
 struct FrameEnt {
-    u8 state[160];
-    Bytes tail;
-    int v[6] = {}, span = 1;
-}; // the entity state, and what the demo format writes after it; how far it moved in the span of frames since the one
-   // it was packed against
+    u8 state[STATESZ];
+    Bytes tail;              // what the demo format writes after the state
+    int v[6] = {}, span = 1; // how far it moved in the span of frames since the one it was packed against
+};
 
 struct FrameAnim {
     u16 id;
     Bytes tree;
-    std::vector<u16> clocks;
-}; // clocks: where in the tree a running animation's time stands, the time before it follows
+    std::vector<u16> clocks; // where in the tree a running animation's time stands; the time before it follows
+};
 
+// The frame before, as the game wrote it.
 struct FrameTimes {
     std::vector<FrameAnim> last;
-}; // the frame before, as the game wrote it
+};
 
 struct Frame {
     u32 n = 0;
@@ -32,32 +35,34 @@ struct Frame {
     std::vector<FrameAnim> anims;
 };
 
-// frame.cpp
-bool FrameFromDemo(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& anims,
-                   Frame& out); // rounds the moving coordinates: both sides then hold the same frame
+// ---- frame.cpp
+// Rounds the moving coordinates: both sides then hold the same frame.
+bool FrameFromDemo(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& anims, Frame& out);
 void FrameToDemo(const Frame& f, int seq, Bytes& out);
-void FrameClocks(Frame& f, FrameTimes& t);              // finds the running animations and rounds their times
-Bytes FramePack(Frame& f, const Frame* base, int span); // span: how many frames base is older
+// Finds the running animations and rounds their times.
+void FrameClocks(Frame& f, FrameTimes& t);
+// span: how many frames base is older.
+Bytes FramePack(Frame& f, const Frame* base, int span);
 bool FrameUnpack(const Bytes& in, const Frame* base, int span, Frame& out);
 
-// net.cpp
+// ---- net.cpp
+// H: the demo header, C: server commands, S: a world frame in the demo format, V: a game setting the mission changed
+// (its name and value, both ended by a 0), M: the name of a film, E: the mission is over and the host in the main menu.
 struct NetRec {
     char type;
     Bytes d;
-    u32 at = 0;
-}; // at: when it arrived, GetTickCount. Type: H the demo header, C server commands, S a world frame in the demo format.
-   // V a game setting the mission changed: its name and value, both ended by a 0
+    u32 at = 0; // when it arrived, GetTickCount
+};
 
-void NetStart(
-    bool host, const char* join,
-    bool menu); // join: the code or address typed in the menu, or ""; menu: online unless the settings say otherwise
+// join: the code or address typed in the menu, or "". menu: online unless the settings say otherwise.
+void NetStart(bool host, const char* join, bool menu);
 bool NetUp();
 bool NetTake();                                       // true once for each new link, which counts as up from then on
 void NetStatus(char* status, char* invite, int size); // for the menu
 char NetHead();                                       // guest: the type of the record waiting first, or 0
 void NetSendReliable(char type, const Bytes& d);      // host: arrives once, in order, before any frame sent after it
 void NetSendFrame(Frame& f);                          // host: may be lost
-void NetSendInput(const u8* cmd48);                   // guest
-bool NetNextInput(u8* cmd48);                         // host
+void NetSendInput(const u8* cmd);                     // guest
+bool NetNextInput(u8* cmd);                           // host
 bool NetNextRec(NetRec& r, u32& skipped); // guest: the next record; frames older than the newest three are skipped
 void NetBye();                            // tells the other side at once that this game is closing

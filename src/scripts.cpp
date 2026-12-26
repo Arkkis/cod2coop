@@ -16,10 +16,33 @@ void __cdecl SelectHook(int w, int offhand) {
     Tell(b);
 }
 }
-__asm__(".globl _SelectEntry\n_SelectEntry:\n cmpl $1,%esi\n je 1f\n jmp *_oSelect\n1: pushal\n pushl $0\n pushl "
-        "%eax\n call _SelectHook\n addl $8,%esp\n popal\n ret\n"
-        ".globl _OffhandEntry\n_OffhandEntry:\n cmpl $1,%esi\n je 1f\n jmp *_oOffhand\n1: pushal\n pushl $1\n pushl "
-        "%eax\n call _SelectHook\n addl $8,%esp\n popal\n ret\n");
+__asm__(".globl _SelectEntry\n"
+        "_SelectEntry:\n"
+        " cmpl $1,%esi\n"
+        " je 1f\n"
+        " jmp *_oSelect\n"
+        "1:\n"
+        " pushal\n"
+        " pushl $0\n"
+        " pushl %eax\n"
+        " call _SelectHook\n"
+        " addl $8,%esp\n"
+        " popal\n"
+        " ret\n"
+        ".globl _OffhandEntry\n"
+        "_OffhandEntry:\n"
+        " cmpl $1,%esi\n"
+        " je 1f\n"
+        " jmp *_oOffhand\n"
+        "1:\n"
+        " pushal\n"
+        " pushl $1\n"
+        " pushl %eax\n"
+        " call _SelectHook\n"
+        " addl $8,%esp\n"
+        " popal\n"
+        " ret\n");
+
 // What a mission script does to "the player" (weapons, ammunition, stances) is done to both.
 static const char* const kBoth[] = {
     "giveweapon",          "takeweapon",        "takeallweapons",        "switchtoweapon",
@@ -32,26 +55,34 @@ static const int NBOTH = sizeof kBoth / sizeof *kBoth;
 typedef void(__cdecl* Method)(u32);
 static Method g_method[NBOTH];
 
+// A method that returns something throws its arguments away: not before the second player has had them.
 void KeepArgs(bool on) {
     static u8 was = G(u8, 0x468f60);
     u8 b = on ? 0xc3 : was;
     if (G(u8, 0x468f60) != b) Poke(0x468f60, &b, 1);
-} // a method that returns something throws its arguments away: not before the second player has had them
+}
+
+// A script's call for the guest too, before the one it was meant for: the arguments stay. Returns the answer.
+static int First(Method m, u32 ref) {
+    u32 top = g_argTop, out = g_argCount;
+    KeepArgs(true);
+    m(ref);
+    KeepArgs(false);
+    int v = G(int, g_argTop);
+    g_argTop = top;
+    g_argCount = out;
+    return v;
+}
 
 template <int I>
 static void __cdecl Both(u32 ref) {
-    if (!ref && g_joined) { // entity 0 = player 1
+    // entity 0 = player 1
+    if (!ref && g_joined) {
         if (I == NBOTH - 1)
             g_place = true; // moved by the script: the guest is put beside the host
-        else {
-            u32 top = g_argTop, out = g_argCount;
-            KeepArgs(true);
-            g_method[I](1);
-            KeepArgs(false);
-            g_argTop = top;
-            g_argCount = out;
-        }
-    } // the guest first; its result is dropped
+        else
+            First(g_method[I], 1);
+    }
     g_method[I](ref);
 }
 
@@ -73,32 +104,42 @@ static void HookBoth() {
 
 // The scripts know one player, level.player. In their comparisons the guest is that player too, and a field the guest
 // does not have is read from player 1.
-static int PlayerOf(u32 id) {
-    u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8);
-    return (k & 0x1f) == 0x15 && !(k >> 8) && G(u16, o + 6) < 2 ? G(u16, o + 6) : -1;
-} // a script object: which player, or -1
+// Script objects: number of users at +4, entity number at +6, kind at +8.
+static u32 Object(u32 id) {
+    return 0x8bee80 + id * 16;
+}
 
+// Which entity a script object is, or -1.
 static int EntOf(u32 id) {
-    u32 o = 0x8bee80 + id * 16, k = G(u32, o + 8);
+    u32 o = Object(id), k = G(u32, o + 8);
     return (k & 0x1f) == 0x15 && !(k >> 8) ? G(u16, o + 6) : -1;
 }
 
+// Which player, or -1.
+static int PlayerOf(u32 id) {
+    int n = EntOf(id);
+    return n < 2 ? n : -1;
+}
+
+// To the scripts the guest's tank is level.playervehicle too.
 int TankNo() {
     return g_tank ? EntNo(g_tank) : -2;
-} // to the scripts the guest's tank is level.playervehicle too
+}
 
+// The place in the script that called the engine.
 static u32 Where() {
     return *G(u32*, 0xa0188c);
-} // the place in the script that called the engine
+}
 
 static int g_meant, g_meantAt;
 static u32 g_meantIn;
 
+// Whom the script's last test of "the player" was true for.
 static void Meant(int n, u32 in = Where()) {
     g_meant = n;
     g_meantAt = g_time;
     g_meantIn = in;
-} // whom the script's last test of "the player" was true for
+}
 
 extern "C" {
 u32 g_same;
@@ -128,22 +169,62 @@ static u32 ObjectOf(u32 n) {
     return a;
 }
 
+// Whose field to read when the guest, or the guest's tank, has none.
 u32 __cdecl OtherPlayer(u32 id) {
-    return PlayerOf(id) == 1                                              ? ObjectOf(0)
-           : g_tank && EntOf(id) == TankNo() && Rides(E0) < 0x7ff ? ObjectOf(Rides(E0))
-                                                                          : 0;
+    int e = EntOf(id);
+    if (e == 1) return ObjectOf(0);
+    return g_tank && e == TankNo() && Rides(E0) < NOBODY ? ObjectOf(Rides(E0)) : 0;
 }
 
 void EqualEntry();
 void FieldEntry();
 }
-__asm__(".globl _EqualEntry\n_EqualEntry:\n pushl %ecx\n pushal\n pushl 36(%esp)\n pushl %ebp\n pushl %eax\n pushl "
-        "%ecx\n call _SamePlayer\n addl $16,%esp\n popal\n pushl _g_same\n movl $0x466710,%edx\n call *%edx\n popl "
-        "%edx\n popl %ecx\n testl %edx,%edx\n je 1f\n movl $1,(%ecx)\n1: ret\n"
-        ".globl _FieldEntry\n_FieldEntry:\n pushl %ebx\n pushl %eax\n movl $0x4652d0,%ecx\n call *%ecx\n testl "
-        "%edx,%edx\n jne 1f\n pushl %eax\n pushl %ebx\n call _OtherPlayer\n addl $4,%esp\n popl %ecx\n xorl "
-        "%edx,%edx\n testl %eax,%eax\n movl %eax,%ebx\n movl %ecx,%eax\n je 1f\n"
-        " movl (%esp),%eax\n movl $0x4652d0,%ecx\n call *%ecx\n1: leal 4(%esp),%esp\n popl %ebx\n ret\n");
+__asm__(".globl _EqualEntry\n"
+        "_EqualEntry:\n"
+        " pushl %ecx\n"
+        " pushal\n"
+        " pushl 36(%esp)\n"
+        " pushl %ebp\n"
+        " pushl %eax\n"
+        " pushl %ecx\n"
+        " call _SamePlayer\n"
+        " addl $16,%esp\n"
+        " popal\n"
+        " pushl _g_same\n"
+        " movl $0x466710,%edx\n"
+        " call *%edx\n"
+        " popl %edx\n"
+        " popl %ecx\n"
+        " testl %edx,%edx\n"
+        " je 1f\n"
+        " movl $1,(%ecx)\n"
+        "1:\n"
+        " ret\n"
+        ".globl _FieldEntry\n"
+        "_FieldEntry:\n"
+        " pushl %ebx\n"
+        " pushl %eax\n"
+        " movl $0x4652d0,%ecx\n"
+        " call *%ecx\n"
+        " testl %edx,%edx\n"
+        " jne 1f\n"
+        " pushl %eax\n"
+        " pushl %ebx\n"
+        " call _OtherPlayer\n"
+        " addl $4,%esp\n"
+        " popl %ecx\n"
+        " xorl %edx,%edx\n"
+        " testl %eax,%eax\n"
+        " movl %eax,%ebx\n"
+        " movl %ecx,%eax\n"
+        " je 1f\n"
+        " movl (%esp),%eax\n"
+        " movl $0x4652d0,%ecx\n"
+        " call *%ecx\n"
+        "1:\n"
+        " leal 4(%esp),%esp\n"
+        " popl %ebx\n"
+        " ret\n");
 
 // Tests of "the player" in the scripts: either player will do.
 static bool Second() {
@@ -155,17 +236,6 @@ static float Apart(const float* a, const float* b) {
     return x * x + y * y + z * z;
 }
 
-static int First(Method m, u32 ref) {
-    u32 top = g_argTop, out = g_argCount;
-    KeepArgs(true);
-    m(ref);
-    KeepArgs(false);
-    int v = G(int, g_argTop);
-    g_argTop = top;
-    g_argCount = out;
-    return v;
-} // the answer for the guest, with the arguments kept
-
 static void Yes() {
     G(int, g_argTop) = 1;
 }
@@ -174,8 +244,9 @@ typedef void(__cdecl* Function)();
 static Function oDistance[2];
 static Method oTouching, oUse, oBusy[3], oDamage, oGoal, oShock, oSee;
 
+// To the nearer player.
 template <int I>
-static void __cdecl hDistance() { // to the nearer player
+static void __cdecl hDistance() {
     u32 top = g_argTop;
     float near2 = -1;
     const float *a, *b, *me = Origin(E0), *guest = Origin(E1);
@@ -194,6 +265,7 @@ static void __cdecl hDistance() { // to the nearer player
     if (near2 >= 0) G(float, g_argTop) = I ? near2 : sqrtf(near2);
 }
 
+// Asked about the player: the answer for the guest.
 static bool Swapped(Method m, u32 ref) {
     u32 arg = g_argTop, was = G(u32, arg);
     if (!Second() || G(u32, arg + 4) != 1 || PlayerOf(was)) return false;
@@ -201,8 +273,7 @@ static bool Swapped(Method m, u32 ref) {
     bool yes = First(m, ref);
     G(u32, arg) = was;
     return yes;
-} // asked about the player: the answer for the guest
-
+}
 
 static void __cdecl hTouching(u32 ref) {
     u32 arg = g_argTop;
@@ -216,13 +287,12 @@ static void __cdecl hTouching(u32 ref) {
         bunker = !strncmp(s, "trigger_bunker0", 15) && strstr(s, "kill");
     }
     oTouching(ref);
-    if (bunker) { // whoever is in the bunker when it blows up goes down; the script would kill player 1 and never count
-                  // the bunker
+    // whoever is in the bunker when it blows up goes down; the script would kill player 1 and never count the bunker
+    if (bunker) {
         bool in[2] = {G(int, g_argTop) != 0, second};
         G(int, g_argTop) = 0;
         for (int n = 0; n < 2; n++)
-            if (in[n] && !g_down[n] && !(Flags(Ent(n)) & 1))
-                hDie(Ent(n), ENT, ENT, 100000, 12, 0, 0, 0);
+            if (in[n] && !g_down[n] && !(Flags(Ent(n)) & 1)) hDie(Ent(n), ENT, ENT, 100000, 12, 0, 0, 0);
         return;
     }
     if (!mine) return;
@@ -243,16 +313,17 @@ static void __cdecl hUse(u32 ref) {
     if (second) Yes();
 }
 
+// Only checkpoints ask this: they wait until both players are ready and together.
 template <int I>
-static void __cdecl hBusy(u32 ref) { // only checkpoints ask this: they wait until both players are ready and together
+static void __cdecl hBusy(u32 ref) {
     bool busy = !ref && g_joined &&
-                (g_down[0] || g_down[1] || Apart(Origin(E0), Origin(E1)) > 2000.f * 2000.f ||
-                 First(oBusy[I], 1));
+                (g_down[0] || g_down[1] || Apart(Origin(E0), Origin(E1)) > 2000.f * 2000.f || First(oBusy[I], 1));
     oBusy[I](ref);
     if (busy) Yes();
 }
 
-static void __cdecl hDamage(u32 ref) { // the script hurts the player its last test was about
+// The script hurts the player its last test was about.
+static void __cdecl hDamage(u32 ref) {
     if (ref || !Second() || !g_meant || g_meantAt != g_time || Where() - g_meantIn > 400) {
         oDamage(ref);
         return;
@@ -264,7 +335,8 @@ static void __cdecl hDamage(u32 ref) { // the script hurts the player its last t
     oDamage(1);
 }
 
-static void __cdecl hGoal(u32 ref) { // an enemy sent after the player goes for the nearer one
+// An enemy sent after the player goes for the nearer one.
+static void __cdecl hGoal(u32 ref) {
     oGoal(ref);
     if (ref >> 16 || !Second()) return;
     u32 e = Ent(ref), act = Actor(e), s = Sentient(e), s0 = Sentient(E0);
@@ -274,7 +346,7 @@ static void __cdecl hGoal(u32 ref) { // an enemy sent after the player goes for 
 }
 
 // 32 dropped weapons at most: the game takes away the one furthest from player 1, which could be the very one a player
-// is picking up (freed twice, player 1's script object goes with it)
+// is picking up (freed twice, player 1's script object goes with it).
 static u32 g_taking;
 
 static int __cdecl TakeWeapon(u32 item, u32 who, u32 event, u32 touch) {
@@ -304,50 +376,50 @@ static int __cdecl WeaponSlot() {
     return out;
 }
 
+// A blast stuns both when they are close.
 static void __cdecl hShock(u32 ref) {
     if (!ref && Second() && Apart(Origin(E0), Origin(E1)) < 600.f * 600.f) First(oShock, 1);
     oShock(ref);
-} // a blast stuns both when they are close
+}
 
 static Method oUseBy;
 
-static void __cdecl hUseBy(u32 ref) { // the script takes the player off a gun, or puts them on its replacement: that is
-                                      // the one of the two who used it
+// The script takes the player off a gun, or puts them on its replacement: that is the one of the two who used it.
+static void __cdecl hUseBy(u32 ref) {
     static int rode = -1000;
     int now = g_time;
     u32 arg = g_argTop, was = G(u32, arg);
+    // the engine lets go of the argument itself, so it must be counted
     if (ref < 0x10000 && g_joined && G(u32, arg + 4) == 1 && !PlayerOf(was)) {
-        bool on = Rides(E1) == ref,
-             swap = !on && rode == now && Rides(E1) == 0x7ff && Rides(Ent(ref)) == 0x7ff;
+        bool on = Rides(E1) == ref, swap = !on && rode == now && Rides(E1) == NOBODY && Rides(Ent(ref)) == NOBODY;
         rode = on ? now : -1000;
         if (on || swap) {
             u32 id = ObjectOf(1);
-            G(u16, 0x8bee84 + id * 16)++;
+            G(u16, Object(id) + 4)++;
             G(u32, arg) = id;
             ((void(__cdecl*)(u32))0x464ea0)(was);
         }
-    } // the engine lets go of the argument itself, so it must be counted
+    }
     oUseBy(ref);
 }
 
+// A gun or vehicle that the other player is on: nothing happens, where the game would stop with an error.
 extern "C" void SeatEntry();
-__asm__(
-    ".globl _SeatEntry\n_SeatEntry:\n cmpl $0x7ff, 0xf4(%edi)\n jne 1f\n pushl $0x511610\n1: ret\n"); // a gun or
-                                                                                                      // vehicle that
-                                                                                                      // the other
-                                                                                                      // player is on:
-                                                                                                      // nothing
-                                                                                                      // happens, where
-                                                                                                      // the game would
-                                                                                                      // stop with an
-                                                                                                      // error
+__asm__(".globl _SeatEntry\n"
+        "_SeatEntry:\n"
+        " cmpl $0x7ff, 0xf4(%edi)\n"
+        " jne 1f\n"
+        " pushl $0x511610\n"
+        "1:\n"
+        " ret\n");
 extern "C" {
 void ChainEntry();
 
-void __cdecl ChainFor(u32 s) { // friends follow a player who has not crossed the start of their path yet (the other one
-                               // did): the game would stop with an error
-    u32 a = Sentient(E0), b = Sentient(E1), o = s == a ? b : a,
-        best = o && Second() ? G(u32, o + 0x30) : 0, e = G(u32, s);
+// Friends follow a player who has not crossed the start of their path yet (the other one did): the game would stop
+// with an error.
+void __cdecl ChainFor(u32 s) {
+    u32 a = Sentient(E0), b = Sentient(E1), o = s == a ? b : a, best = o && Second() ? G(u32, o + 0x30) : 0,
+        e = G(u32, s);
     float far_ = 1e12f;
     if (!best)
         for (int i = 0, n = G(int, 0x1c8da08); i < n; i++) {
@@ -361,8 +433,21 @@ void __cdecl ChainFor(u32 s) { // friends follow a player who has not crossed th
     G(u32, s + 0x30) = best;
 }
 }
-__asm__(".globl _ChainEntry\n_ChainEntry:\n cmpl $0, 0x30(%eax)\n jne 1f\n pushl %eax\n pushl %eax\n call _ChainFor\n "
-        "addl $4, %esp\n popl %eax\n cmpl $0, 0x30(%eax)\n jne 1f\n ret $8\n1: pushl $0x506250\n ret\n");
+__asm__(".globl _ChainEntry\n"
+        "_ChainEntry:\n"
+        " cmpl $0, 0x30(%eax)\n"
+        " jne 1f\n"
+        " pushl %eax\n"
+        " pushl %eax\n"
+        " call _ChainFor\n"
+        " addl $4, %esp\n"
+        " popl %eax\n"
+        " cmpl $0, 0x30(%eax)\n"
+        " jne 1f\n"
+        " ret $8\n"
+        "1:\n"
+        " pushl $0x506250\n"
+        " ret\n");
 
 static void Script(u32 at, const char* name, void* to, void* old) {
     if (G(u32, at) < 0x560000 || G(u32, at) > 0x640000 || strcmp(G(char*, at), name)) {
@@ -376,10 +461,9 @@ static void Script(u32 at, const char* name, void* to, void* old) {
 typedef void(__cdecl* Touch)(u32, u32, u32);
 static Touch oTouch[3];
 
+// These triggers kill player 1, whoever set them off: player 2 walks past them.
 template <int N>
-static void __cdecl
-hTouch(u32 trig, u32 who,
-       u32 extra) { // these four triggers kill player 1, whoever set them off: player 2 walks past them
+static void __cdecl hTouch(u32 trig, u32 who, u32 extra) {
     if (who == E1) {
         const char* n = Str(TargetName(trig));
         for (const char* t : {"playerKillTrigger", "cliff_fall_killplayer", "perimeter"})
@@ -388,6 +472,7 @@ hTouch(u32 trig, u32 who,
     oTouch[N](trig, who, extra);
 }
 
+// The step that sets off triggers and tells the enemies where a player is: the game does it for player 1 only.
 extern "C" {
 void StepEntry();
 
@@ -395,17 +480,26 @@ u32 __cdecl StepGuest() {
     return g_joined && Ps(E1) && Sentient(E1) ? E1 : 0;
 }
 }
-__asm__(".globl _StepEntry\n_StepEntry:\n movl $0x4e8180,%edx\n call *%edx\n call _StepGuest\n testl %eax,%eax\n je "
-        "1f\n movl $0x4e8180,%edx\n call *%edx\n1: ret\n"); // the step that sets off triggers and tells the enemies
-                                                            // where a player is: the game does it for player 1 only
+__asm__(".globl _StepEntry\n"
+        "_StepEntry:\n"
+        " movl $0x4e8180,%edx\n"
+        " call *%edx\n"
+        " call _StepGuest\n"
+        " testl %eax,%eax\n"
+        " je 1f\n"
+        " movl $0x4e8180,%edx\n"
+        " call *%edx\n"
+        "1:\n"
+        " ret\n");
 
+// How much the enemies want to shoot the player, set by difficulty and scripts.
 void Sentients() {
     u32 a = Sentient(E0), b = Sentient(E1);
     if (a && b) {
         G(int, b + 8) = G(int, a + 8);
         G(u8, b + 0xc) = G(u8, a + 0xc);
     }
-} // how much the enemies want to shoot the player, set by difficulty and scripts
+}
 
 void HookScripts() {
     static const Touch mine[3] = {hTouch<0>, hTouch<1>, hTouch<2>};

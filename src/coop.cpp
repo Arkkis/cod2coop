@@ -8,13 +8,14 @@
 
 bool g_host, g_guest;
 
-static u32 __cdecl hFullMenu() { // a menu that covers the screen stops the mission: not while linked, except on the
-                                 // host after a mission is won
+// A menu that covers the screen stops the mission: not while linked, except on the host after a mission is won.
+static u32 __cdecl hFullMenu() {
     return g_connState && NetUp() && (g_guest || !*g_nextMap) ? 0 : ((u32(__fastcall*)(u32))0x4cf6a0)(0x10fec30);
 }
 
-static void NoPause() { // a menu does not stop the other player's game: while linked, everything that asks "paused?"
-                        // reads a copy that stays 0
+// A menu does not stop the other player's game: while linked, everything that asks "paused?" reads a copy that stays
+// 0.
+static void NoPause() {
     static u8 never[0x40];
     static u32 real;
     u32 own = (u32)never;
@@ -29,13 +30,13 @@ static void NoPause() { // a menu does not stop the other player's game: while l
     G(int, own + 8) = 0;
 }
 
-
 static void WINAPI hExit(UINT c) {
     NetBye();
     ExitProcess(c);
 }
 
-static void HookExit() { // the game's own way out tells the other player
+// The game's own way out tells the other player.
+static void HookExit() {
     u8* m = (u8*)GetModuleHandleA(0);
     auto nt = (IMAGE_NT_HEADERS*)(m + ((IMAGE_DOS_HEADER*)m)->e_lfanew);
     u32 real = (u32)GetProcAddress(GetModuleHandleA("kernel32.dll"), "ExitProcess"), to = (u32)hExit;
@@ -90,8 +91,8 @@ static const char* DvarText(const char* n) {
     return v && G(char*, v + 8) ? G(char*, v + 8) : "";
 }
 
-static void
-CoopMenu() { // the Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status and coop_invite
+// The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status and coop_invite.
+static void CoopMenu() {
     static bool made;
     static char status[256], invite[256], role[8];
     char s[256], i[256];
@@ -125,13 +126,14 @@ CoopMenu() { // the Co-op page (menu.cpp) sets coop_do and coop_join, and shows 
     std::string what = DvarText("coop_do");
     if (what != "host" && what != "join") return;
     static DWORD left;
+    // a mission that already runs has no room for a second player
     if (g_connState) {
         if (!left || GetTickCount() - left > 5000) {
             left = GetTickCount();
             Cmd("disconnect");
         }
         return;
-    } // a mission that already runs has no room for a second player
+    }
     std::string to = DvarText("coop_join");
     if (what == "join" && to.find_first_not_of(' ') == std::string::npos) {
         SetDvar("coop_do", "");

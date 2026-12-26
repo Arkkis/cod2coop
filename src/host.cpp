@@ -7,12 +7,13 @@ bool g_streaming, g_joined;
 int g_first;
 u32 g_restarts;
 
-// ---- host: file writes of the demo code end up here
+// What the game's demo code writes: the mission's stream, or a part of the guest's snapshot.
 static Bytes g_cap, g_snap;
 static Frame g_frame;
 static bool g_inSnap;
 
-bool CoopWrite(const void* p, int n, int h) { // true: taken, nothing goes to disk
+// True: taken, nothing goes to disk.
+bool CoopWrite(const void* p, int n, int h) {
     if (!g_host || !h || h != g_demoFile) return false;
     if (g_inSnap)
         g_snap.insert(g_snap.end(), (u8*)p, (u8*)p + n);
@@ -21,13 +22,26 @@ bool CoopWrite(const void* p, int n, int h) { // true: taken, nothing goes to di
     return true;
 }
 
-static bool
-Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the guest's game must see itself as player 0
+// Measuring only: the frames for tests/frametest.cpp.
+static void Dump(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& anims) {
+    static FILE* f = getenv("COOP_DUMP") ? fopen(getenv("COOP_DUMP"), "wb") : 0;
+    if (!f) return;
+    u32 h[4] = {0x504d5544, (u32)g_time, (u32)msg.size(), count};
+    fwrite(h, 1, 16, f);
+    fwrite(msg.data(), 1, msg.size(), f);
+    for (const Bytes* b : {&ents, &anims}) {
+        u32 n = b->size();
+        fwrite(&n, 1, 4, f);
+        fwrite(b->data(), 1, n, f);
+    }
+}
+
+// The guest's snapshot, with the players' numbers swapped: the guest's game must see itself as player 0.
+static bool Snapshot2() {
     u32 cl = SVCL(1);
     CallA(0x44b0c0, cl);
     int* list = (int*)0x8224a4;
     int n = G(int, 0x8224a0);
-    u32 e0 = ENT;
     bool hostIn = n > 0 && list[0] == 0;
     if (hostIn) list[0] = 1;
     static u8 buf[0x4000];
@@ -51,23 +65,21 @@ Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the gu
     for (int i = 0; i < n; i++) {
         u32 e = Ent(list[i]);
         if (i == 0 && hostIn) {
-            e = e0;
-            G(u16, e + 8) = 1;
+            e = E0;
+            Number(e) = 1;
         }
         ((void(__cdecl*)(u32))0x407af0)(e);
-        if (e == e0) G(u16, e + 8) = 0;
+        if (e == E0) Number(e) = 0;
     }
     Bytes ents;
     ents.swap(g_snap);
     u16 own = G(u16, 0x74a982);
     G(u16, 0x74a982) = G(u16, 0x74a980);
-    u32 ht = g_tank ? HostTank() : 0;
-    u16 *a = (u16*)(0x74a980 + (ht ? EntNo(ht) * 2 : 0)),
-        *b = (u16*)(0x74a980 +
-                    (ht ? EntNo(g_tank) * 2 : 0)); // the guest looks out of the tank model that the host looks
-                                                            // out of, and sees the host's from outside
-    u32 none = 0, &ta = ht ? Tree(ht) : none,
-        &tb = ht ? Tree(g_tank) : none; // a model goes with its entity's animations
+    // the guest looks out of the tank model that the host looks out of, and sees the host's from outside; a model goes
+    // with its entity's animations
+    u32 ht = g_tank ? HostTank() : 0, none = 0;
+    u16 *a = (u16*)(0x74a980 + (ht ? EntNo(ht) * 2 : 0)), *b = (u16*)(0x74a980 + (ht ? EntNo(g_tank) * 2 : 0));
+    u32 &ta = ht ? Tree(ht) : none, &tb = ht ? Tree(g_tank) : none;
     std::swap(*a, *b);
     std::swap(ta, tb);
     ((void(__cdecl*)())0x4078b0)();
@@ -76,17 +88,7 @@ Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the gu
     G(u16, 0x74a982) = own;
     g_inSnap = false;
     Bytes msg(buf, buf + m.cur);
-    static FILE* df = getenv("COOP_DUMP") ? fopen(getenv("COOP_DUMP"), "wb")
-                                          : 0; // measuring only: the frames for tests/frametest.cpp
-    if (df) {
-        u32 h[4] = {0x504d5544, (u32)g_time, (u32)m.cur, (u32)n}, k = ents.size(), l = g_snap.size();
-        fwrite(h, 1, 16, df);
-        fwrite(buf, 1, m.cur, df);
-        fwrite(&k, 1, 4, df);
-        fwrite(ents.data(), 1, k, df);
-        fwrite(&l, 1, 4, df);
-        fwrite(g_snap.data(), 1, l, df);
-    }
+    Dump(msg, ents, n, g_snap);
     if (!FrameFromDemo(msg, ents, n, g_snap, g_frame)) {
         Log("a frame does not parse");
         return false;
@@ -96,7 +98,8 @@ Snapshot2() { // the guest's snapshot, with the players' numbers swapped: the gu
     return true;
 }
 
-static void Park() { // player 2 while nobody plays them: not in the world, and no target
+// Player 2 while nobody plays them: not in the world, and no target.
+static void Park() {
     if (!Ps(E1)) return;
     Flags(E1) |= 5;
     if (InWorld(E1)) {
@@ -105,18 +108,33 @@ static void Park() { // player 2 while nobody plays them: not in the world, and 
     }
 }
 
-void Alone() { // the guest is gone, the mission goes on
+// The guest is gone, the mission goes on.
+void Alone() {
     if (g_connState != 4 || !g_joined) return;
     if (g_down[0]) Up(0, g_maxHealth[0] / 2);
     Up(1, g_maxHealth[1]);
+    // their own tank stays where it is until they are back
     if (!g_tank) {
         g_joined = false;
-        if (Link(E1)) CallA(0x4d6720, E1);
-    } // their own tank stays where it is until they are back
+        if (Link(E1)) Detach(E1);
+    }
     Say("The other player is gone. They can join again.");
 }
 
-static void GuestInputs() { // each server frame, before the snapshots
+// Measuring only: the guest stays above the host and neither can die.
+static void Stick() {
+    static bool stick = getenv("COOP_STICK");
+    if (!stick) return;
+    float o[3];
+    memcpy(o, PsOrigin(g_clients), 12);
+    o[2] += 80;
+    SetOrigin(E1, o);
+    Flags(E0) |= 1;
+    Flags(E1) |= 1;
+}
+
+// Each server frame, before the snapshots.
+static void GuestInputs() {
     if (!g_joined) {
         Park();
         return;
@@ -125,12 +143,15 @@ static void GuestInputs() { // each server frame, before the snapshots
     Downed();
     Sentients();
     static u32 n, old;
-    u8 c[48];
+    u8 c[INPUTSZ];
     while (NetNextInput(c)) {
+        // it would make the game ignore all newer ones
         if (*(int*)c - g_time > 300) {
             if (old++ % 100 == 0) Log("a command from before the restart left out");
             continue;
-        } // it would make the game ignore all newer ones
+        }
+        // the mouse has turned while their game started, and on a ride the game sets it back: keep the view they were
+        // given
         if (g_first) {
             u32 p = Ps(E1);
             for (int i = 0; i < 3; i++) {
@@ -138,9 +159,8 @@ static void GuestInputs() { // each server frame, before the snapshots
                 if (g_first == 60 || abs(d) > 2730) PsTurn(p)[i] = (PsTurn(p)[i] + d) & 0xffff;
             }
             g_first--;
-        } // the mouse has turned while their game started, and on a ride the game sets it back: keep the view they were
-          // given
-        memcpy((void*)(SVCL(1) + 0x2410), c, 48);
+        }
+        memcpy((void*)(SVCL(1) + 0x2410), c, INPUTSZ);
         CallA(0x4e7ee0, 1);
         Sample(1);
         n++;
@@ -151,21 +171,13 @@ static void GuestInputs() { // each server frame, before the snapshots
     Hands(1);
     Animate();
     Smooth(0);
-    Smooth(1);                                // last: a command writes the player's own angles and place into the body
-    static bool stick = getenv("COOP_STICK"); // measuring only: the guest stays above the host and neither can die
-    if (stick) {
-        float o[3];
-        memcpy(o, (void*)(g_clients + 0x14), 12);
-        o[2] += 80;
-        CallA(0x4e8890, E1, (u32)o);
-        Flags(E0) |= 1;
-        Flags(E1) |= 1;
-    }
+    Smooth(1); // last: a command writes the player's own angles and place into the body
+    Stick();
     static u32 k;
     if (++k % 40 == 0) {
         u32 p0 = g_clients, p1 = p0 + GCLSZ;
-        Log("players: 1 at %.0f %.0f %.0f  2 at %.0f %.0f %.0f, %u guest inputs", PsOrigin(p0)[0],
-            PsOrigin(p0)[1], PsOrigin(p0)[2], PsOrigin(p1)[0], PsOrigin(p1)[1], PsOrigin(p1)[2], n);
+        Log("players: 1 at %.0f %.0f %.0f  2 at %.0f %.0f %.0f, %u guest inputs", PsOrigin(p0)[0], PsOrigin(p0)[1],
+            PsOrigin(p0)[2], PsOrigin(p1)[0], PsOrigin(p1)[1], PsOrigin(p1)[2], n);
     }
 }
 
@@ -194,76 +206,101 @@ extern "C" void __cdecl SnapHook(u32 cl) {
 }
 
 extern "C" void SnapEntry(); // edi = client_t
-__asm__(".globl _SnapEntry\n_SnapEntry:\n pushal\n pushl %edi\n call _SnapHook\n addl $4,%esp\n popal\n ret\n");
+__asm__(".globl _SnapEntry\n"
+        "_SnapEntry:\n"
+        " pushal\n"
+        " pushl %edi\n"
+        " call _SnapHook\n"
+        " addl $4,%esp\n"
+        " popal\n"
+        " ret\n");
 
-static bool g_foreign; // a save made without co-op is running, until the mission starts over
 // The game's own set-up of a player (4e8f40) first resets the AI's paths, which after a load are the ones from the
 // save: player 2 is set up without that.
 extern "C" u32 __cdecl Connect2(int n);
-__asm__(".globl _Connect2\n_Connect2:\n pushl %ebx\n pushl %ebp\n movl 0xc(%esp),%ebp\n pushl %esi\n pushl %edi\n "
-        "pushl $0x4e8f4d\n ret\n");
+__asm__(".globl _Connect2\n"
+        "_Connect2:\n"
+        " pushl %ebx\n"
+        " pushl %ebp\n"
+        " movl 0xc(%esp),%ebp\n"
+        " pushl %esi\n"
+        " pushl %edi\n"
+        " pushl $0x4e8f4d\n"
+        " ret\n");
+
+static void ConnectGuest() {
+    Connect2(1);
+    ClassName(E1) = 0; // scripts expect one entity of class "player"
+    G(u32, SVCL(1) + 0x2440) = E1;
+}
+
+static void SpawnGuest() {
+    PsConnected(g_clients + GCLSZ) = 2;
+    SpawnPlayer(E1);
+    ClassName(E1) = 0;
+}
+
+static bool g_foreign; // a save made without co-op is running, until the mission starts over
 
 static void __cdecl hConnect(int n) {
     g_tank = 0;
     g_foreign = false;
-    auto f = (u32(__cdecl*)(int))0x4e8f40;
-    f(n);
-    Connect2(1);
-    ClassName(E1) = 0; /* scripts expect one entity of class "player" */
-    G(u32, SVCL(1) + 0x2440) = E1;
+    ((u32(__cdecl*)(int))0x4e8f40)(n);
+    ConnectGuest();
     g_joined = false;
     g_down[0] = g_down[1] = false;
-    if (g_streaming) {
-        g_streaming = false;
-        g_restarts++;
-        g_cap.clear();
-    }
+    if (g_streaming) HostLink();
     Log("both players connected, storage %x", g_clients);
 }
 
 static void __cdecl hSpawn(u32 ent) {
-    auto f = (void(__cdecl*)(u32))0x4e9010;
-    f(ent);
-    G(u32, g_clients + GCLSZ + 0x85c0) = 2;
-    f(E1);
-    ClassName(E1) = 0;
+    SpawnPlayer(ent);
+    SpawnGuest();
     Log("both players spawned");
 }
 
 static DWORD g_note;
 
-static void __cdecl
-hFrame(int a, int b) { // a loaded save brings back only player 1's data: player 2 is made again before the first frame
+// A loaded save brings back only player 1's data: player 2 is made again before the first frame.
+static void __cdecl hFrame(int a, int b) {
     KeepArgs(false);
     u32 e = E1;
     bool load = g_loaded;
     g_loaded = false;
     if (g_foreign) return;
+    // their place is taken by something else, and the world stands still until the mission starts over
     if (load && g_host && InUse(e) && ClassName(e)) {
         Log("a save without player 2");
         g_note = GetTickCount();
         g_foreign = true;
         Cmd((std::string("map ") + MapName()).c_str());
         return;
-    } // their place is taken by something else, and the world stands still until the mission starts over
+    }
     if (load) FindKept();
     if (g_host && (load || !Ps(e))) {
         u32 s = Sentient(e);
         Log("save loaded: player 2 in use %d, sentient %x, linked %d", InUse(e), s, InWorld(e));
         if (s) G(u8, s + 0x3e) = 0;
-        Connect2(1);
-        ClassName(e) = 0;
-        G(u32, SVCL(1) + 0x2440) = e;
-        G(u32, g_clients + GCLSZ + 0x85c0) = 2;
-        ((void(__cdecl*)(u32))0x4e9010)(e);
-        ClassName(e) = 0;
+        ConnectGuest();
+        SpawnGuest();
         g_joined = false;
     }
     ((void(__cdecl*)(int, int))0x4da970)(a, b);
 }
 
-__asm__(".globl _Two1\n_Two1:\n movl $2,0x1c6052c\n ret\n.globl _Two2\n_Two2:\n movl $2,0x1c6050c\n ret\n.globl "
-        "_Two3\n_Two3:\n movl $2,0x82242c\n ret\n");
+// Two clients where the game counts one.
+__asm__(".globl _Two1\n"
+        "_Two1:\n"
+        " movl $2,0x1c6052c\n"
+        " ret\n"
+        ".globl _Two2\n"
+        "_Two2:\n"
+        " movl $2,0x1c6050c\n"
+        " ret\n"
+        ".globl _Two3\n"
+        "_Two3:\n"
+        " movl $2,0x82242c\n"
+        " ret\n");
 extern "C" void Two1();
 extern "C" void Two2();
 extern "C" void Two3();
@@ -320,8 +357,7 @@ static void Stream() {
     if (g_recording && stopped != g_restarts) {
         stopped = g_restarts;
         Cmd("stoprecord");
-    }
-    else if (!g_recording) {
+    } else if (!g_recording) {
         g_cap.clear();
         g_streaming = true;
         Cmd("record coop");
@@ -329,7 +365,7 @@ static void Stream() {
     }
 }
 
-// A new link: the mission so far is sent again from a new header.
+// The stream ends; a new one begins with a new header.
 void HostLink() {
     g_streaming = false;
     g_restarts++;

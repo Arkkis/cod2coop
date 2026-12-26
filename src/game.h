@@ -63,6 +63,9 @@ inline u16& TargetName(u32 e) { return G(u16, e + 0x120); }
 inline u32& Flags(u32 e) { return G(u32, e + 0x128); } // 1: takes no damage, 4: no target for the enemy
 inline int& Health(u32 e) { return G(int, e + 0x13c); }
 inline u32& Link(u32 e) { return G(u32, e + 0x1c8); } // what the entity is attached to: the parent, and at +8 the tag
+inline u32 LinkParent(u32 link) { return G(u32, link); }
+inline u16 LinkTag(u32 link) { return G(u16, link + 8); }
+inline u32 VehicleInfo(u32 e) { return 0x1c7fa80 + G(short, Vehicle(e) + 0x170) * 0x270; } // starts with its name
 inline u8* Parts(u32 e) { return (u8*)(e + 0x1d4); } // seven attached models ...
 inline u16* PartTags(u32 e) { return (u16*)(e + 0x1dc); } // ... and where they hang
 inline u32& Tree(u32 e) { return G(u32, e + 0x1f4); } // the running animations
@@ -84,6 +87,7 @@ inline u32* PsWeapons(u32 p) { return (u32*)(p + 0x518); } // a bit for each wea
 inline u8* PsSlots(u32 p) { return (u8*)(p + 0x528); } // 1 and 2: the guns
 inline u32& PsGun(u32 p) { return G(u32, p + 0x564); }
 inline u32& PsGunEnt(u32 p) { return G(u32, p + 0x568); }
+inline u32& PsConnected(u32 p) { return G(u32, p + 0x85c0); } // 2: plays
 inline u32& PsButtons(u32 p) { return G(u32, p + 0x85c8); }
 inline u8& PsWanted(u32 p) { return G(u8, p + 0x85cc); } // the weapon the command asks for
 inline int* PsMouse(u32 p) { return (int*)(p + 0x85d0); }
@@ -97,6 +101,7 @@ inline u32 WeaponDef(int w) { return G(u32, 0x1c64548 + w * 4); }
 #define g_connState G(int, 0x5d5680) // 0: main menu, 1: film, 4: in a mission
 #define g_demoPlaying G(u8, 0x617dbc)
 #define g_time G(int, 0x1c60534) // the server's
+#define g_speed G(float, 0x747edc) // below 1: slow motion
 #define g_entities G(int, 0x1c6050c)
 #define g_clients G(u32, 0x1c60500)
 #define g_nextMap ((char*)0x1c57d88) // the mission was won, this one is next
@@ -119,3 +124,41 @@ inline u16& ModelName(int m) { return G(u16, 0x81545a + m * 2); }
 #define g_argTop G(u32, 0xa01890)
 #define g_argCount G(u32, 0xa01898)
 // clang-format on
+
+// ---- calls into the game that take their arguments in registers
+inline void CallA(u32 fn, u32 eax, u32 edx = 0) {
+    u32 c = fn;
+    __asm__ volatile("call *%%ecx" : "+a"(eax), "+d"(edx), "+c"(c) : : "memory", "cc");
+}
+
+inline void CallDI(u32 fn, u32 edi) {
+    u32 a, d, c = fn;
+    __asm__ volatile("call *%%ecx" : "=a"(a), "=d"(d), "+c"(c) : "D"(edi) : "memory", "cc");
+}
+
+inline void CallSI(u32 fn, void* esi, u32 edx) {
+    u32 a, c = fn;
+    __asm__ volatile("call *%%ecx" : "=a"(a), "+d"(edx), "+c"(c) : "S"(esi) : "memory", "cc");
+}
+
+inline void SetOrigin(u32 e, const float* at) {
+    CallA(0x4e8890, e, (u32)at);
+}
+
+// Off whatever the entity is attached to.
+inline void Detach(u32 e) {
+    CallA(0x4d6720, e);
+}
+
+// After every change of an entity's model or attached models.
+inline void ModelChanged(u32 e) {
+    CallA(0x4d6110, e);
+}
+
+inline void SpawnPlayer(u32 e) {
+    ((void(__cdecl*)(u32))0x4e9010)(e);
+}
+
+inline void EndDemo() {
+    ((void (*)())0x408270)();
+}

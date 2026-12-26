@@ -10,22 +10,6 @@
 
 extern bool g_host, g_guest; // the role for this run of the game; neither: the game as it was
 
-// ---- calls into the game that take their arguments in registers
-inline void CallA(u32 fn, u32 eax, u32 edx = 0) {
-    u32 c = fn;
-    __asm__ volatile("call *%%ecx" : "+a"(eax), "+d"(edx), "+c"(c) : : "memory", "cc");
-}
-
-inline void CallDI(u32 fn, u32 edi) {
-    u32 a, d, c = fn;
-    __asm__ volatile("call *%%ecx" : "=a"(a), "=d"(d), "+c"(c) : "D"(edi) : "memory", "cc");
-}
-
-inline void CallSI(u32 fn, void* esi, u32 edx) {
-    u32 a, c = fn;
-    __asm__ volatile("call *%%ecx" : "=a"(a), "+d"(edx), "+c"(c) : "S"(esi) : "memory", "cc");
-}
-
 // ---- host.cpp: the host's frame, player 2 on the host's server, the stream for the guest
 extern bool g_streaming; // the mission is being recorded for the guest
 extern bool g_joined;    // the guest sees the mission and plays
@@ -47,7 +31,8 @@ extern bool g_place;  // the guest still needs a place on foot
 extern u32 g_tank;    // the guest's own tank
 extern int g_tankOut; // until when it is knocked out
 void CopyModel(u32 to, u32 from);
-void Look(); // the guest looks the same way as the host
+void Face(u32 ps, const float* angles); // turns a player whose mouse stands somewhere else
+void Look();                            // the guest looks the same way as the host
 u32 HostTank();
 void Follow(); // each server frame
 void HookPlace();
@@ -59,7 +44,8 @@ extern int g_red, g_redEnd;
 void Tell(const char* s); // a server command for the guest
 void Say(const char* s);  // a message on both screens
 void Up(int n, int health);
-void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place); // instead of the game's death
+// instead of the game's death
+void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
 void Downed(); // each server frame
 void HurtScreen(u32 huds);
 void HookHealth();
@@ -67,7 +53,7 @@ void HookHealth();
 // ---- scripts.cpp: what the mission's scripts ask and do about "the player"
 extern "C" void __cdecl SelectHook(int w, int offhand); // tells the guest which weapon to take in hand
 void KeepArgs(bool on);
-int TankNo(); // the entity number of the guest's tank, or -1
+int TankNo(); // the entity number of the guest's tank, or -2
 void Sentients();
 void HookScripts();
 

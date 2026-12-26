@@ -70,6 +70,7 @@ static void KeepIt() {
 extern "C" {
 u32 keepRet;
 
+// The game is about to write a save, and refuses one with a second player.
 void __cdecl Keep() {
     KeepIt();
     g_hidden = Ps(E1);
@@ -78,9 +79,9 @@ void __cdecl Keep() {
         InUse(g_tank) = 0;
         g_hideLink = Link(E1);
         Link(E1) = 0;
-        Rides(E1) = 0x7ff;
+        Rides(E1) = NOBODY;
     }
-} // the game is about to write a save, and refuses one with a second player
+}
 
 void __cdecl KeepEnd() {
     Ps(E1) = g_hidden;
@@ -100,14 +101,41 @@ extern "C" void __cdecl Loaded() {
 // The game's own fault: a cover point can stay taken after its owner is gone, and the next soldier who asks for it
 // crashes the game. Such a point is free.
 extern "C" void CoverEntry();
-__asm__(".globl _CoverEntry\n_CoverEntry:\n testl %eax,%eax\n jz 1f\n pushl $0x5191a0\n1: ret\n");
+__asm__(".globl _CoverEntry\n"
+        "_CoverEntry:\n"
+        " testl %eax,%eax\n"
+        " jz 1f\n"
+        " pushl $0x5191a0\n"
+        "1:\n"
+        " ret\n");
+
 extern "C" {
 void KeepEntry();
 void LoadEntry();
 }
-__asm__(".globl _KeepEntry\n_KeepEntry:\n pushal\n call _Keep\n popal\n popl _keepRet\n pushl $1f\n pushl $0x4e3ef0\n "
-        "ret\n1: pushl _keepRet\n pushal\n call _KeepEnd\n popal\n ret\n.globl _LoadEntry\n_LoadEntry:\n pushal\n call "
-        "_Loaded\n popal\n pushl $0x4e5460\n ret\n");
+__asm__(".globl _KeepEntry\n"
+        "_KeepEntry:\n"
+        " pushal\n"
+        " call _Keep\n"
+        " popal\n"
+        " popl _keepRet\n"
+        " pushl $1f\n"
+        " pushl $0x4e3ef0\n"
+        " ret\n"
+        "1:\n"
+        " pushl _keepRet\n"
+        " pushal\n"
+        " call _KeepEnd\n"
+        " popal\n"
+        " ret\n"
+        ".globl _LoadEntry\n"
+        "_LoadEntry:\n"
+        " pushal\n"
+        " call _Loaded\n"
+        " popal\n"
+        " pushl $0x4e5460\n"
+        " ret\n");
+
 static const Kept* g_back; // what player 2 gets back when they come in
 
 void FindKept() {
@@ -125,35 +153,37 @@ static void Return() {
     u32 p0 = Ps(E0), p1 = Ps(E1);
     const Kept& k = *g_back;
     memcpy((void*)p1, k.ps, PSSZ);
-    G(int, p1) = G(int, p0);
+    PsTime(p1) = PsTime(p0);
     PsFlags(p1) &= 0xefffffff;
     G(u32, p1 + 0xa8) = 1;
-    for (int i = 0; i < 3; i++)
-        PsTurn(p1)[i] = ((int)(k.look[i] * 65536 / 360) - PsMouse(p1)[i]) & 0xffff;
+    Face(p1, k.look);
     float o[3];
     memcpy(o, k.at, 12);
-    CallA(0x4e8890, E1, (u32)o);
+    SetOrigin(E1, o);
     g_place = false;
     Health(E1) = k.health;
     Log("player 2 back at %.0f %.0f %.0f with health %d", o[0], o[1], o[2], k.health);
     g_back = 0;
 }
 
+// The guest comes in with the host's weapons and stance, and both look like the soldier nearest to the host. Not all:
+// the looks again, once the mission has put the host at the start.
 void Join(bool all) {
-    u32 e0 = E0, e1 = E1, p0 = Ps(e0), p1 = Ps(e1);
+    u32 p0 = Ps(E0), p1 = Ps(E1);
     float* o = PsOrigin(p0);
     if (all) {
-        Flags(e1) &= ~5u;
+        Flags(E1) &= ~5u;
         memcpy((void*)p1, (void*)p0, PSSZ);
         G(u32, p1 + 0xa8) = 1;
         Look();
         g_place = true;
+        // the guest's game still shows the failed mission
         if (g_restarts) {
             Tell("time_slow 0 1 1");
             Tell("snd_fade 1 0");
             Tell("clear_blur");
             Tell("closedeadscreen");
-        } /* the guest's game still shows the failed mission */
+        }
         g_red = g_redEnd = 0;
         for (int i = 0; i < 2; i++) {
             g_down[i] = false;
@@ -161,12 +191,12 @@ void Join(bool all) {
         }
         Log("health %d %d", g_maxHealth[0], g_maxHealth[1]);
         if (g_back) Return();
-    } // same weapons and stance as the host's player
+    }
     float best = 1e18f;
     u32 from = 0;
     for (int i = 2; i < g_entities; i++) {
         u32 e = Ent(i);
-        if (!InUse(e) || G(u8, e) != 9 || !Model(e)) continue;
+        if (!InUse(e) || Type(e) != SOLDIER || !Model(e)) continue;
         float dx = Origin(e)[0] - o[0], dy = Origin(e)[1] - o[1], d = dx * dx + dy * dy;
         if (d < best) {
             best = d;
@@ -174,8 +204,8 @@ void Join(bool all) {
         }
     }
     if (from) {
-        CopyModel(e0, from);
-        CopyModel(e1, from);
+        CopyModel(E0, from);
+        CopyModel(E1, from);
     }
     u32 q = all ? p1 : p0;
     if (int w = PsWeapon(q) ? PsWeapon(q) : PsWanted(p0))
@@ -183,7 +213,7 @@ void Join(bool all) {
     if (all && PsOffhand(q)) SelectHook(PsOffhand(q), 1);
     Log("yaw %.0f", PsAngles(p0)[1]);
     Log("player 2 in: at %.0f %.0f %.0f, model %u from entity %d, linked %d flags %x, entities %d", o[0], o[1], o[2],
-        Model(e1), from ? EntNo(from) : -1, InWorld(e1), G(u8, e1 + 0xa2), g_entities);
+        Model(E1), from ? EntNo(from) : -1, InWorld(E1), G(u8, E1 + 0xa2), g_entities);
     g_joined = true;
     g_first = 60;
 }

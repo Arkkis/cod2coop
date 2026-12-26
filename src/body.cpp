@@ -9,6 +9,7 @@ static const char* AnimName(u32 set, int i) {
                                      : G(char*, G(u32, set + 0x10 + i * 8) + 0x24);
 }
 
+// The running animations of a soldier, or 0.
 static u32 TreeOf(u32 e) {
     u32 a = e, c = 0x4d6090;
     __asm__ volatile("call *%%ecx" : "+a"(a), "+c"(c) : : "edx", "memory", "cc");
@@ -20,8 +21,8 @@ static void GiveTree(u32 e, u32 set) {
     __asm__ volatile("pushl %2\n call *%%ecx\n addl $4,%%esp" : "+a"(a), "+c"(c) : "r"(e) : "edx", "memory", "cc");
 }
 
-static void Knob(u32 tree, int anim, int root, float time, float rate,
-                 int restart) { // this animation and no other under root
+// This animation and no other under root.
+static void Knob(u32 tree, int anim, int root, float time, float rate, int restart) {
     u32 v[6] = {(u32)root, 0x3f800000, 0, 0, 0, (u32)restart};
     memcpy(&v[2], &time, 4);
     memcpy(&v[3], &rate, 4);
@@ -33,7 +34,8 @@ static void Knob(u32 tree, int anim, int root, float time, float rate,
                      : "edx", "memory", "cc");
 }
 
-static void Blend(u32 tree, int anim, float weight, float time) { // this animation as well, by weight
+// This animation as well, by weight.
+static void Blend(u32 tree, int anim, float weight, float time) {
     u32 v[6] = {(u32)anim, 0, 0, 0x3f800000, 0, 0};
     memcpy(&v[1], &weight, 4);
     memcpy(&v[2], &time, 4);
@@ -50,8 +52,8 @@ static float TimeOf(u32 tree, int anim) {
     return n ? G(float, 0xa0a20c + n * 0x28) : -1;
 }
 
-static void Advance(u32 tree, float time) { // the game does not do this for every player; without it the guest sees
-                                            // each pose start over with every frame
+// The game does not do this for every player; without it the guest sees each pose start over with every frame.
+static void Advance(u32 tree, float time) {
     u32 v;
     memcpy(&v, &time, 4);
     __asm__ volatile("pushl %1\n movl $0x4781c0,%%eax\n call *%%eax\n addl $4,%%esp"
@@ -60,6 +62,7 @@ static void Advance(u32 tree, float time) { // the game does not do this for eve
                      : "eax", "ecx", "edx", "memory", "cc");
 }
 
+// U...: with empty hands, G...: with a pistol.
 enum {
     STAND,
     AIM,
@@ -145,11 +148,12 @@ static const char* const kPose[NPOSE] = {"stand_alert_1",
                                          "pistol_crouchaim_idle",
                                          "pistol_crouchshoot_straight",
                                          "pistol_crouch_reload",
-                                         "pistol_crouchrun_loop_forward_1"}; // U: with empty hands, G: with a pistol
+                                         "pistol_crouchrun_loop_forward_1"};
+
 static float g_turn[2]; // the body runs where it goes when a pose only runs forward
 static u32 g_set;
-static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE],
-    g_body; // numbers in the set; the same pose aiming up and down; the node above all of them
+// Numbers in the set: the poses, the same poses aiming up and down, and the node above all of them.
+static int g_pose[NPOSE], g_up[NPOSE], g_low[NPOSE], g_body;
 
 static int Find(const char* s) {
     int n = G(int, g_set + 4);
@@ -185,7 +189,58 @@ static bool FindPoses(u32 set) {
     return true;
 }
 
-void Animate() { // each server frame
+static int WithPistol(int q, bool back) {
+    switch (q) {
+    case STAND:
+    case AIM:
+        return GAIM;
+    case SHOOT:
+    case AUTO:
+        return GSHOOT;
+    case RELOAD:
+        return GRELOAD;
+    case MELEE:
+        return GMELEE;
+    case CROUCH:
+        return GCROUCH;
+    case CSHOOT:
+    case CAUTO:
+        return GCSHOOT;
+    case CRELOAD:
+        return GCRELOAD;
+    case RUN:
+    case RUNL:
+    case RUNR:
+    case RUNSHOOT:
+        return back ? q : GRUN;
+    case CRUN:
+    case CRUNL:
+    case CRUNR:
+        return GCRUN;
+    }
+    return q;
+}
+
+static int BareHanded(int q, float speed) {
+    if (q == STAND || q == AIM) return UIDLE;
+    if (q >= WALK && q <= RUNSHOOT) return speed < 100 ? UWALK : URUN;
+    return q == CROUCH ? UCROUCH : q;
+}
+
+// The animations of any soldier on the map.
+static u32 Borrow(u32 e) {
+    for (int i = 2; i < g_entities; i++) {
+        u32 k = Ent(i), t = InUse(k) && Type(k) == SOLDIER ? TreeOf(k) : 0;
+        if (!t) continue;
+        u32 set = G(u32, t);
+        if (FindPoses(set)) GiveTree(e, set);
+        break;
+    }
+    return Tree(e);
+}
+
+// Each server frame.
+void Animate() {
 
     static struct {
         u32 tree;
@@ -199,16 +254,7 @@ void Animate() { // each server frame
         if (!p || !Model(e)) continue;
         auto& a = s[n];
         BodyPitch(e) = 0; // the body only turns; the pose looks up and down
-        if (!t) {
-            for (int i = 2; i < g_entities && !t; i++) {
-                u32 k = Ent(i);
-                if (InUse(k) && G(u8, k) == 9 && (t = TreeOf(k))) {
-                    u32 set = G(u32, t);
-                    if (FindPoses(set)) GiveTree(e, set);
-                }
-            }
-            if (!(t = Tree(e))) continue;
-        }
+        if (!t && !(t = Borrow(e))) continue;
         if (!FindPoses(G(u32, t))) continue;
         if (t != a.tree || now < a.last) {
             a.tree = t;
@@ -217,8 +263,7 @@ void Animate() { // each server frame
         }
         a.last = now;
         int st = PsWeaponState(p), fl = PsFlags(p);
-        float yaw = PsAngles(p)[1] * 0.0174533f, pitch = PsAngles(p)[0], vx = PsVelocity(p)[0],
-              vy = PsVelocity(p)[1];
+        float yaw = PsAngles(p)[1] * 0.0174533f, pitch = PsAngles(p)[0], vx = PsVelocity(p)[0], vy = PsVelocity(p)[1];
         float f = vx * cosf(yaw) + vy * sinf(yaw), l = vy * cosf(yaw) - vx * sinf(yaw), v = hypotf(vx, vy);
         if (pitch > 180) pitch -= 360;
         bool prone = fl & 1, crouch = fl & 2, move = v > 12, side = fabsf(l) > fabsf(f) * 1.5f;
@@ -253,54 +298,13 @@ void Animate() { // each server frame
             q = side ? l > 0 ? RUNL : RUNR : f < 0 ? RUNB : shoot ? RUNSHOOT : v < 100 ? WALK : RUN;
             rate = v / (q == WALK ? 60 : 180);
         } else
-            q = reload                                             ? RELOAD
-                : autof                                            ? AUTO
-                : shoot                                            ? SHOOT
-                : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM
-                                                                   : STAND;
+            q = reload ? RELOAD : autof ? AUTO : shoot ? SHOOT : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM : STAND;
         int w = PsWeapon(p);
         u32 def = w ? WeaponDef(w) : 0;
         float to = 0;
+        // a pistol
         if (def && G(int, def + 0x7c) == 4) {
-            int u = q;
-            bool back = f < 0 && !side; // a pistol
-            switch (q) {
-            case STAND:
-            case AIM:
-                u = GAIM;
-                break;
-            case SHOOT:
-            case AUTO:
-                u = GSHOOT;
-                break;
-            case RELOAD:
-                u = GRELOAD;
-                break;
-            case MELEE:
-                u = GMELEE;
-                break;
-            case CROUCH:
-                u = GCROUCH;
-                break;
-            case CSHOOT:
-            case CAUTO:
-                u = GCSHOOT;
-                break;
-            case CRELOAD:
-                u = GCRELOAD;
-                break;
-            case RUN:
-            case RUNL:
-            case RUNR:
-            case RUNSHOOT:
-                if (!back) u = GRUN;
-                break;
-            case CRUN:
-            case CRUNL:
-            case CRUNR:
-                u = GCRUN;
-                break;
-            }
+            int u = WithPistol(q, f < 0 && !side);
             if (g_pose[u] >= 0) {
                 q = u;
                 if (q == GRUN) rate = v / 200;
@@ -308,10 +312,7 @@ void Animate() { // each server frame
             }
         }
         if (!w) {
-            int u = q == STAND || q == AIM       ? UIDLE
-                    : q >= WALK && q <= RUNSHOOT ? v < 100 ? UWALK : URUN
-                    : q == CROUCH                ? UCROUCH
-                                                 : q;
+            int u = BareHanded(q, v);
             if (g_pose[u] >= 0) {
                 q = u;
                 if (u == UWALK || u == URUN) {
@@ -322,7 +323,8 @@ void Animate() { // each server frame
         }
         g_turn[n] = remainderf(g_turn[n] + remainderf(to - g_turn[n], 360) * 0.35f, 360);
         if (g_pose[q] < 0) q = prone ? PRONE : crouch && g_pose[CROUCH] >= 0 ? CROUCH : STAND;
-        bool still = a.pose < 0 || TimeOf(t, g_pose[a.pose]) == a.at; // nothing else has moved this body's animation on
+        // nothing else has moved this body's animation on
+        bool still = a.pose < 0 || TimeOf(t, g_pose[a.pose]) == a.at;
         // someone who starts or stops running is at walking speed for a moment: no walking pose for that
         if ((q == WALK || q == UWALK) && a.pose >= 0 && a.pose != q && fabsf(v - a.v) > 8 && a.held < 5) {
             a.held++;
@@ -354,7 +356,8 @@ void Animate() { // each server frame
     }
 }
 
-void Hands(int n) { // the body holds the weapon the player holds
+// The body holds the weapon the player holds.
+void Hands(int n) {
     u32 e = Ent(n), p = Ps(e);
     if (!p || !Model(e)) return;
     int w = PsWeapon(p), want = 0, slot = -1;
@@ -381,17 +384,37 @@ void Hands(int n) { // the body holds the weapon the player holds
                 PartTags(e)[i] = s;
                 KeepStr(s);
             }
-    if (slot >= 0 && G(u8, e + 0x1d4 + slot) != want) {
-        G(u8, e + 0x1d4 + slot) = want;
+    if (slot >= 0 && Parts(e)[slot] != want) {
+        Parts(e)[slot] = want;
         changed = true;
     }
     if (changed) {
-        CallA(0x4d6110, e);
+        ModelChanged(e);
         Log("player %d holds weapon %d, model %d", n + 1, w, want);
     }
 }
 
-void Share() { // a weapon one player picks up goes to the other one too, while they have a hand free for it
+static void GiveWeapon(u32 ps, int w) {
+    u32 a = w, c = ps, f = 0x531e30;
+    __asm__ volatile("call *%2" : "+a"(a), "+c"(c), "+r"(f) : : "edx", "memory", "cc");
+}
+
+static void GiveAmmo(u32 e, int w, int n) {
+    u32 a = e, f = 0x520e40;
+    __asm__ volatile("pushl $1\n pushl %2\n pushl %3\n call *%1\n addl $12,%%esp"
+                     : "+a"(a)
+                     : "b"(f), "S"(n), "D"(w)
+                     : "ecx", "edx", "memory", "cc");
+}
+
+// The host takes this weapon in hand.
+static void HostSelect(int w) {
+    u32 a = w, f = 0x532060;
+    __asm__ volatile("xorl %%esi,%%esi\n call *%1" : "+a"(a), "+b"(f) : : "ecx", "edx", "esi", "memory", "cc");
+}
+
+// A weapon one player picks up goes to the other one too, while they have a hand free for it.
+void Share() {
     static u32 had[2][4];
     static bool was;
     u32 p[2] = {Ps(E0), Ps(E1)};
@@ -409,43 +432,28 @@ void Share() { // a weapon one player picks up goes to the other one too, while 
     for (int n = 0; n < 2; n++)
         for (int w = 1; w < 128; w++) {
             u32 o = p[!n], d;
-            if (!(got[n][w >> 5] >> (w & 31) & 1) || (PsWeapons(o)[(w >> 5)] >> (w & 31) & 1) ||
-                !(d = WeaponDef(w)))
+            if (!(got[n][w >> 5] >> (w & 31) & 1) || (PsWeapons(o)[(w >> 5)] >> (w & 31) & 1) || !(d = WeaponDef(w)))
                 continue;
-            if (G(u32, d + 0x84) || G(int, d + 0x80) < 1 || G(int, d + 0x80) > 2 ||
-                (PsSlots(o)[1] && PsSlots(o)[2]))
+            if (G(u32, d + 0x84) || G(int, d + 0x80) < 1 || G(int, d + 0x80) > 2 || (PsSlots(o)[1] && PsSlots(o)[2]))
                 continue; // the two slots for guns only
             bool empty = !PsWeapon(o) || (!PsSlots(o)[1] && !PsSlots(o)[2]);
-            {
-                u32 a = w, c = o, f = 0x531e30;
-                __asm__ volatile("call *%2" : "+a"(a), "+c"(c), "+r"(f) : : "edx", "memory", "cc");
-            }
+            GiveWeapon(o, w);
             int more = G(int, d + 0x1c0) - PsAmmo(o)[G(int, d + 0x1c8)];
-            if (more > 0) {
-                u32 a = Ent(!n), f = 0x520e40;
-                __asm__ volatile("pushl $1\n pushl %2\n pushl %3\n call *%1\n addl $12,%%esp"
-                                 : "+a"(a)
-                                 : "b"(f), "S"(more), "D"(w)
-                                 : "ecx", "edx", "memory", "cc");
-            }
+            if (more > 0) GiveAmmo(Ent(!n), w, more);
             had[!n][w >> 5] |= 1u << (w & 31);
             Log("player %d has weapon %d from player %d", 2 - n, w, n + 1);
             if (empty) {
                 if (n == 0)
                     SelectHook(w, 0);
-                else {
-                    u32 a = w, f = 0x532060;
-                    __asm__ volatile("xorl %%esi,%%esi\n call *%1"
-                                     : "+a"(a), "+b"(f)
-                                     :
-                                     : "ecx", "edx", "esi", "memory", "cc");
-                }
+                else
+                    HostSelect(w);
             }
         }
 }
 
 // A player moves by their own commands, and a different number of them falls into each server frame. The body is shown
 // on an even clock, as far behind the server's as their latest command of the last two seconds.
+// (h: the latest places and yaws, behind: how old the latest one was at each server frame)
 static struct {
     struct {
         int t;
@@ -460,7 +468,7 @@ static struct {
 void Sample(int k) {
     auto& a = g_track[k];
     u32 p = Ps(Ent(k));
-    int t = G(int, p);
+    int t = PsTime(p);
     float v[4] = {PsOrigin(p)[0], PsOrigin(p)[1], PsOrigin(p)[2], PsAngles(p)[1]};
     if (a.n) {
         auto& l = a.h[(a.n - 1) & 15];
@@ -479,8 +487,7 @@ void Smooth(int k) {
     auto& a = g_track[k];
     u32 e = Ent(k);
     if (Link(e)) a.n = 0;
-    MoveKind(e) = TurnKind(e) =
-        1; // drawn between two snapshots like a soldier, not ahead along a guessed path
+    MoveKind(e) = TurnKind(e) = 1; // drawn between two snapshots like a soldier, not ahead along a guessed path
     if (a.n < 2) {
         a.m = 0;
         return;

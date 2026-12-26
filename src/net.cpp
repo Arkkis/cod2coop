@@ -17,8 +17,8 @@
 extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);
 void Log(const char* f, ...);
 
-static const u32 MAGIC = 0x32444f43,
-                 PROTO = 3; // "COD2"; PROTO: raised whenever the two sides would no longer understand each other
+static const u32 MAGIC = 0x32444f43; // "COD2"
+static const u32 PROTO = 3;          // raised whenever the two sides would no longer understand each other
 
 enum { HELLO = 1, WELCOME, PART, REL, INP, KEEP, BYE };
 
@@ -27,8 +27,8 @@ enum { HELLO = 1, WELCOME, PART, REL, INP, KEEP, BYE };
 struct Head {
     u32 magic, conn;
     u8 kind, part, parts, zero;
-    u32 num, ack, relAck;
-}; // ack: host's newest confirmed frame or input; relAck: reliable pieces received in a row
+    u32 num, ack, relAck; // ack: the newest frame or input that arrived; relAck: reliable pieces received in a row
+};
 
 struct Hello {
     Head h;
@@ -37,6 +37,7 @@ struct Hello {
 
 #pragma pack(pop)
 static const int PIECE = 1100, KEEPFRAMES = 64;
+static const u8 PACKED = 0x80; // in the type of a reliable message
 
 static bool Pack(const u8* in, u32 n, u8* out, u32 room, u32* to) {
     z_stream z = {};
@@ -89,8 +90,9 @@ static std::deque<Input> g_mine;
 static u32 g_mineN;
 static std::atomic<bool> g_linked, g_bye, g_byeDone;
 static bool g_isHost;
+// each link has a number; the game's side sees it as up once it has taken it
 static std::atomic<u32> g_linkNo, g_taken;
-static char g_status[256], g_invite[64]; // each link has a number; the game's side sees it as up once it has taken it
+static char g_status[256], g_invite[64];
 
 bool NetUp() {
     return g_linked && g_taken == g_linkNo;
@@ -124,6 +126,7 @@ void NetSendReliable(char type, const Bytes& d) {
     u32 n = d.size();
     Bytes b(5 + n);
     if (n) memcpy(&b[5], d.data(), n);
+    // the start of a mission is much smaller packed
     if (n > 200) {
         u32 to = 0;
         Bytes z(9 + n);
@@ -132,9 +135,9 @@ void NetSendReliable(char type, const Bytes& d) {
             n = to + 4;
             z.resize(5 + n);
             b.swap(z);
-            type |= 0x80;
+            type |= PACKED;
         }
-    } // the start of a mission is much smaller packed
+    }
     b[0] = type;
     memcpy(&b[1], &n, 4);
     g_relMsgs++;
@@ -156,14 +159,14 @@ void NetSendFrame(Frame& f) {
 void NetSendInput(const u8* c) {
     std::lock_guard<std::mutex> l(g_mx);
     if (!NetUp()) return;
-    g_mine.push_back({++g_mineN, Bytes(c, c + 48)});
+    g_mine.push_back({++g_mineN, Bytes(c, c + INPUTSZ)});
     if (g_mine.size() > 16) g_mine.pop_front();
 }
 
 bool NetNextInput(u8* c) {
     std::lock_guard<std::mutex> l(g_mx);
     if (g_inputs.empty()) return false;
-    memcpy(c, g_inputs.front().data(), 48);
+    memcpy(c, g_inputs.front().data(), INPUTSZ);
     g_inputs.pop_front();
     return true;
 }
@@ -218,8 +221,8 @@ struct Half {
 
 static std::map<u32, Half> g_half;
 static u32 g_turn, g_lastFrame;
-static u32
-    g_whole; // guest: the frame that could not be read; host: until a newer one than this is confirmed, frames go whole
+// guest: the frame that could not be read; host: until a newer one than this is confirmed, frames go whole
+static u32 g_whole;
 static u32 g_wireBytes, g_packBytes, g_packMax, g_packN, g_lostParts;
 
 static void Send(int kind, u32 num, int part, int parts, const void* d, int n) {
@@ -248,7 +251,8 @@ static u32 ConnOf(u32 host, u32 guest) {
     return c ? c : 1;
 }
 
-static void LinkUp(const sockaddr_in& from, u32 conn, u32 now) { // nothing of an earlier link may be left
+// Nothing of an earlier link may be left.
+static void LinkUp(const sockaddr_in& from, u32 conn, u32 now) {
     AdoptPeer(from);
     g_conn = conn;
     lastRecv = now;
@@ -275,7 +279,8 @@ static void LinkUp(const sockaddr_in& from, u32 conn, u32 now) { // nothing of a
     Log("link up");
 }
 
-static void FrameArrived(u32 num, const Bytes& blob) { // guest: a whole frame
+// Guest: a whole frame.
+static void FrameArrived(u32 num, const Bytes& blob) {
     u32 base, need;
     if (blob.size() < 8) return;
     memcpy(&base, blob.data(), 4);
@@ -298,7 +303,8 @@ static void FrameArrived(u32 num, const Bytes& blob) { // guest: a whole frame
     while (g_frames.size() > KEEPFRAMES) g_frames.erase(g_frames.begin());
 }
 
-static void Deliver(u32 msgsIn) { // guest: frames go to the game once the reliable messages sent before them are in
+// Guest: frames go to the game once the reliable messages sent before them are in.
+static void Deliver(u32 msgsIn) {
     for (auto i = g_frames.upper_bound(g_shown); i != g_frames.end() && i->second.n <= msgsIn; ++i) {
         NetRec r = {'S', Bytes(), GetTickCount()};
         FrameToDemo(i->second, i->first, r.d);
@@ -308,13 +314,8 @@ static void Deliver(u32 msgsIn) { // guest: frames go to the game once the relia
     }
 }
 
-static void Received(const u8* b, int n) {
-    Head h;
-    memcpy(&h, b, sizeof h);
-    const u8* d = b + sizeof h;
-    n -= sizeof h;
-    u32 now = NowMs();
-    lastRecv = now;
+// What the other side has got need not be sent again.
+static void Confirmed(const Head& h, u32 now) {
     {
         std::lock_guard<std::mutex> l(g_mx);
         while (!g_rel.empty() && (int)(h.relAck - g_relFirst) >= 0 && g_rel.front().sent) {
@@ -333,70 +334,139 @@ static void Received(const u8* b, int n) {
         g_frames.erase(g_frames.begin(), g_frames.find(h.ack));
         g_sentAt.erase(g_sentAt.begin(), g_sentAt.find(h.ack));
     }
-    if (h.kind == KEEP && g_isHost && h.num > g_whole && h.num <= g_frameN) g_whole = h.num;
-    if (h.kind == REL && n > 0 && h.num - g_relIn - 1 < 256) {
-        g_early[h.num] = Bytes(d, d + n);
-        while (!g_early.empty() && g_early.begin()->first == g_relIn + 1) {
-            Bytes& p = g_early.begin()->second;
-            g_stream.insert(g_stream.end(), p.begin(), p.end());
-            g_early.erase(g_early.begin());
-            g_relIn++;
+}
+
+// The first whole message of the reliable stream, for the game.
+static bool TakeMessage() {
+    u32 l;
+    if (g_stream.size() < 5) return false;
+    memcpy(&l, &g_stream[1], 4);
+    if (g_stream.size() - 5 < l) return false;
+    Bytes d(g_stream.begin() + 5, g_stream.begin() + 5 + l);
+    u8 type = g_stream[0];
+    g_stream.erase(g_stream.begin(), g_stream.begin() + 5 + l);
+    if (type & PACKED) {
+        u32 raw = 0, to = 0;
+        if (l >= 4) memcpy(&raw, &d[0], 4);
+        Bytes o(raw && raw < 1u << 26 ? raw : 1);
+        if (l < 4 || !Unpack(&d[4], l - 4, &o[0], o.size(), &to) || to != raw) {
+            Log("a message does not unpack");
+            o.clear();
         }
-        for (;;) {
-            u32 l;
-            if (g_stream.size() < 5) break;
-            memcpy(&l, &g_stream[1], 4);
-            if (g_stream.size() - 5 < l) break;
-            Bytes d(g_stream.begin() + 5, g_stream.begin() + 5 + l);
-            u8 type = g_stream[0];
-            if (type & 0x80) {
-                u32 raw = 0;
-                if (l >= 4) memcpy(&raw, &d[0], 4);
-                Bytes o(raw && raw < 1u << 26 ? raw : 1);
-                u32 to = 0;
-                if (l < 4 || !Unpack(&d[4], l - 4, &o[0], o.size(), &to) || to != raw) {
-                    Log("a message does not unpack");
-                    o.clear();
-                }
-                d.swap(o);
-                type &= 0x7f;
-            }
-            {
-                std::lock_guard<std::mutex> k(g_mx);
-                g_recs.push_back({(char)type, d});
-            }
-            g_stream.erase(g_stream.begin(), g_stream.begin() + 5 + l);
-            g_msgsIn++;
-        }
-    } else if (h.kind == PART && !g_isHost && h.parts && h.part < h.parts && h.num > g_confirmed) {
-        Half& f = g_half[h.num];
-        if (f.p.empty()) f.p.resize(h.parts);
-        if (f.p.size() == h.parts && f.p[h.part].empty() && n > 0) {
-            f.p[h.part].assign(d, d + n);
-            if (++f.have == h.parts) {
-                Bytes all;
-                for (auto& p : f.p) all.insert(all.end(), p.begin(), p.end());
-                FrameArrived(h.num, all);
-                g_half.erase(g_half.begin(), g_half.upper_bound(h.num));
-            }
-        }
-        while (g_half.size() > 8) g_half.erase(g_half.begin());
-    } else if (h.kind == INP && g_isHost && n >= 48 &&
-               n % 48 == 0) { // oldest first, each but the first as its difference from the one before
-        int c = n / 48;
-        Bytes v(48);
-        for (int i = 0; i < c; i++) {
-            for (int k = 0; k < 48; k++) v[k] ^= d[i * 48 + k];
-            u32 num = h.num - (c - 1 - i);
-            if ((int)(num - g_ackIn) > 0) {
-                g_ackIn = num;
-                std::lock_guard<std::mutex> l(g_mx);
-                g_inputs.push_back(v);
-                if (g_inputs.size() > 120) g_inputs.pop_front();
-            }
+        d.swap(o);
+        type &= ~PACKED;
+    }
+    g_msgsIn++;
+    std::lock_guard<std::mutex> k(g_mx);
+    g_recs.push_back({(char)type, d});
+    return true;
+}
+
+static void PieceArrived(u32 num, const u8* d, int n) {
+    if (num - g_relIn - 1 >= 256) return;
+    g_early[num] = Bytes(d, d + n);
+    while (!g_early.empty() && g_early.begin()->first == g_relIn + 1) {
+        Bytes& p = g_early.begin()->second;
+        g_stream.insert(g_stream.end(), p.begin(), p.end());
+        g_early.erase(g_early.begin());
+        g_relIn++;
+    }
+    while (TakeMessage()) {}
+}
+
+// Guest: a part of a world frame.
+static void PartArrived(const Head& h, const u8* d, int n) {
+    if (!h.parts || h.part >= h.parts || h.num <= g_confirmed) return;
+    Half& f = g_half[h.num];
+    if (f.p.empty()) f.p.resize(h.parts);
+    if (f.p.size() == h.parts && f.p[h.part].empty() && n > 0) {
+        f.p[h.part].assign(d, d + n);
+        if (++f.have == h.parts) {
+            Bytes all;
+            for (auto& p : f.p) all.insert(all.end(), p.begin(), p.end());
+            FrameArrived(h.num, all);
+            g_half.erase(g_half.begin(), g_half.upper_bound(h.num));
         }
     }
+    while (g_half.size() > 8) g_half.erase(g_half.begin());
+}
+
+// Host: inputs up to number num, oldest first, each but the first as its difference from the one before.
+static void InputsArrived(u32 num, const u8* d, int n) {
+    if (n < INPUTSZ || n % INPUTSZ) return;
+    int c = n / INPUTSZ;
+    Bytes v(INPUTSZ);
+    for (int i = 0; i < c; i++) {
+        for (int k = 0; k < INPUTSZ; k++) v[k] ^= d[i * INPUTSZ + k];
+        u32 at = num - (c - 1 - i);
+        if ((int)(at - g_ackIn) <= 0) continue;
+        g_ackIn = at;
+        std::lock_guard<std::mutex> l(g_mx);
+        g_inputs.push_back(v);
+        if (g_inputs.size() > 120) g_inputs.pop_front();
+    }
+}
+
+static void Received(const u8* b, int n) {
+    Head h;
+    memcpy(&h, b, sizeof h);
+    const u8* d = b + sizeof h;
+    n -= sizeof h;
+    u32 now = NowMs();
+    lastRecv = now;
+    Confirmed(h, now);
+    if (h.kind == REL && n > 0)
+        PieceArrived(h.num, d, n);
+    else if (h.kind == KEEP && g_isHost && h.num > g_whole && h.num <= g_frameN)
+        g_whole = h.num;
+    else if (h.kind == PART && !g_isHost)
+        PartArrived(h, d, n);
+    else if (h.kind == INP && g_isHost)
+        InputsArrived(h.num, d, n);
     if (!g_isHost) Deliver(g_msgsIn);
+}
+
+// The line has lost something in the last ten seconds.
+static bool Lossy(u32 now) {
+    return g_lossAt && now - g_lossAt < 10000;
+}
+
+// A frame in parts for the wire: number, count, then the bytes.
+static bool QueueParts(const Bytes& all) {
+    if (!g_out.empty()) {
+        // the older frame can no longer arrive in time
+        g_lostParts += g_out.size();
+        g_out.clear();
+    }
+    int size = WireLimit() - (int)sizeof(Head);
+    int parts = ((int)all.size() + size - 1) / size;
+    if (parts > 255) {
+        Log("frame of %u bytes is too big", (u32)all.size());
+        return false;
+    }
+    for (int i = 0; i < parts; i++) {
+        Bytes o = {(u8)i, (u8)parts};
+        size_t e = (size_t)(i + 1) * size;
+        o.insert(o.end(), all.begin() + i * size, e < all.size() ? all.begin() + e : all.end());
+        g_out.push_back(o);
+    }
+    return true;
+}
+
+static void SendPart(std::deque<Bytes>& from) {
+    Bytes& o = from.front();
+    Send(PART, g_frameN, o[0], o[1], o.data() + 2, o.size() - 2);
+    from.pop_front();
+}
+
+// The oldest frames go, but not the confirmed one that new frames are packed against.
+static void ForgetFrames() {
+    while (g_frames.size() > KEEPFRAMES) {
+        auto i = g_frames.begin();
+        if (i->first == g_confirmed && g_frames.size() < KEEPFRAMES * 2) ++i;
+        g_sentAt.erase(i->first);
+        g_frames.erase(i);
+    }
 }
 
 static void SendFrameNow(u32 now) {
@@ -410,9 +480,9 @@ static void SendFrameNow(u32 now) {
         need = g_nextNeed;
     }
     g_turn++;
+    // the line is filling up, or nothing comes back
     bool late = g_rtt > g_minRtt + 200,
-         stuck = g_confirmed && !g_sentAt.empty() &&
-                 now - g_sentAt.begin()->second > 1500; // the line is filling up, or nothing comes back
+         stuck = g_confirmed && !g_sentAt.empty() && now - g_sentAt.begin()->second > 1500;
     if ((late && g_turn % 2) || (stuck && now - g_lastFrame < 250)) return;
     g_lastFrame = now;
     auto b = g_frames.find(g_confirmed);
@@ -422,96 +492,69 @@ static void SendFrameNow(u32 now) {
     memcpy(&all[0], &base, 4);
     memcpy(&all[4], &need, 4);
     all.insert(all.end(), p.begin(), p.end());
-    if (!g_out.empty()) {
-        g_lostParts += g_out.size();
-        g_out.clear();
-    } // the older frame can no longer arrive in time
-    int size = WireLimit() - (int)sizeof(Head);
-    int parts = ((int)all.size() + size - 1) / size;
-    if (parts > 255) {
-        Log("frame of %u bytes is too big", (u32)all.size());
-        return;
-    }
-    for (int i = 0; i < parts; i++) {
-        Bytes o(3);
-        o[0] = i;
-        o[1] = parts;
-        o[2] = 0;
-        size_t e = (size_t)(i + 1) * size;
-        o.insert(o.end(), all.begin() + i * size, e < all.size() ? all.begin() + e : all.end());
-        g_out.push_back(o);
-    }
+    if (!QueueParts(all)) return;
     g_again.clear();
-    if (g_lossAt && now - g_lossAt < 10000 && !late) {
+    if (Lossy(now) && !late) {
         g_again = g_out;
         g_againAt = now + 6;
     }
     g_frames[num] = std::move(f);
     g_sentAt[num] = now;
-    while (g_frames.size() > KEEPFRAMES) {
-        u32 k = g_frames.begin()->first;
-        if (k == g_confirmed && g_frames.size() < KEEPFRAMES * 2) {
-            auto i = std::next(g_frames.begin());
-            g_sentAt.erase(i->first);
-            g_frames.erase(i);
-        } else {
-            g_sentAt.erase(k);
-            g_frames.erase(k);
-        }
-    }
+    ForgetFrames();
     g_packN++;
     g_packBytes += all.size();
     if (all.size() > g_packMax) g_packMax = all.size();
 }
 
-static void SendWaiting(u32 now) {
-    for (int i = 0; i < 2 && !g_out.empty(); i++) {
-        Bytes& o = g_out.front();
-        Send(PART, g_frameN, o[0], o[1], o.data() + 3, o.size() - 3);
-        g_out.pop_front();
+// Reliable pieces that are new, or not confirmed in time.
+static void SendPieces(u32 now) {
+    std::lock_guard<std::mutex> l(g_mx);
+    bool lossy = Lossy(now);
+    u32 again = g_isHost && g_rtt ? g_rtt + g_rtt / 4 + 40 : 250; // frames wait for these
+    int burst = 0;
+    for (size_t i = 0; i < g_rel.size() && i < 32 && burst < 2; i++) {
+        Piece& p = g_rel[i];
+        if (p.sent && now - p.sent < (lossy && !p.twice ? 6 : again)) continue;
+        p.twice = p.sent != 0;
+        p.sent = now;
+        Send(REL, g_relFirst + i, 0, 1, p.d.data(), p.d.size());
+        burst++;
     }
-    if (g_out.empty() && !g_again.empty() && (int)(now - g_againAt) >= 0) {
-        Bytes& o = g_again.front();
-        Send(PART, g_frameN, o[0], o[1], o.data() + 3, o.size() - 3);
-        g_again.pop_front();
-    }
+}
+
+// Guest: every input that is not confirmed, each as its difference from the one before. False: nothing to send.
+static bool SendInputs(u32 now) {
+    static u32 last, lastN;
+    if (now - last < 5) return false;
+    Bytes in;
     {
         std::lock_guard<std::mutex> l(g_mx);
-        bool lossy = g_lossAt && now - g_lossAt < 10000;
-        u32 again = g_isHost && g_rtt ? g_rtt + g_rtt / 4 + 40 : 250; // frames wait for these
-        int burst = 0;
-        for (size_t i = 0; i < g_rel.size() && i < 32 && burst < 2; i++) {
-            Piece& p = g_rel[i];
-            if (p.sent && now - p.sent < (lossy && !p.twice ? 6 : again)) continue;
-            p.twice = p.sent != 0;
-            p.sent = now;
-            Send(REL, g_relFirst + i, 0, 1, p.d.data(), p.d.size());
-            burst++;
+        if (g_mine.empty() || (g_mine.back().n == lastN && now - last <= 50)) return false;
+        lastN = g_mine.back().n;
+        const Bytes* o = 0;
+        for (auto& m : g_mine) {
+            for (int k = 0; k < INPUTSZ; k++) in.push_back(m.d[k] ^ (o ? (*o)[k] : 0));
+            o = &m.d;
         }
     }
-    static u32 lastKeep, lastInput, lastN;
-    Bytes in;
-    u32 num = 0;
-    if (!g_isHost && now - lastInput >= 5) {
-        std::lock_guard<std::mutex> l(g_mx);
-        if (!g_mine.empty() && (g_mine.back().n != lastN || now - lastInput > 50)) {
-            num = lastN = g_mine.back().n;
-            const Bytes* o = 0;
-            for (auto& m : g_mine) {
-                for (int k = 0; k < 48; k++) in.push_back(m.d[k] ^ (o ? (*o)[k] : 0));
-                o = &m.d;
-            }
-        }
-    }
-    static u32 asked;
+    last = now;
+    Send(INP, lastN, 0, 1, in.data(), in.size());
+    return true;
+}
+
+static void SendWaiting(u32 now) {
+    for (int i = 0; i < 2 && !g_out.empty(); i++) SendPart(g_out);
+    if (g_out.empty() && !g_again.empty() && (int)(now - g_againAt) >= 0) SendPart(g_again);
+    SendPieces(now);
+    static u32 lastKeep, asked;
+    // a frame could not be read: a whole one, please
     if (!g_isHost && g_whole > g_confirmed && now - asked >= 20) {
         asked = now;
         Send(KEEP, g_whole, 0, 1, 0, 0);
     }
-    if (num) {
-        lastInput = lastKeep = now;
-        Send(INP, num, 0, 1, in.data(), in.size());
-    } else if (now - lastKeep >= 50) {
+    if (!g_isHost && SendInputs(now))
+        lastKeep = now;
+    else if (now - lastKeep >= 50) {
         lastKeep = now;
         Send(KEEP, 0, 0, 1, 0, 0);
     }
@@ -528,7 +571,8 @@ static void Setting(const char* env, const char* key, char* out, int size) {
         CoopIniString("coop", key, "", out, size);
 }
 
-static bool GuestSocket(u32 now) { // an address, or the host's invite code
+// To an address, or by the host's invite code.
+static bool GuestSocket(u32 now) {
     char to[128];
     if (g_to[0])
         snprintf(to, sizeof to, "%s", g_to);
@@ -551,9 +595,10 @@ static bool GuestSocket(u32 now) { // an address, or the host's invite code
             last = code;
             lastOf = plain;
         } else if (lastOf == plain) {
+            // the code server forgot it: the host may still be where it was
             code = last;
             got = true;
-        } /* the code server forgot it: the host may still be where it was */
+        }
         if (!got) {
             Status(r ? "No answer from the code server. Trying again."
                      : "No game has that code. Check it, or ask for a new one.");
@@ -583,8 +628,9 @@ static bool GuestSocket(u32 now) { // an address, or the host's invite code
     return false;
 }
 
-static void KeepSecret() { // the host's invite key stays the same from one start to the next, so a friend's game finds
-                           // a restarted host. Deleting the file makes a new one
+// The host's invite key stays the same from one start to the next, so a friend's game finds a restarted host. Deleting
+// the file makes a new one.
+static void KeepSecret() {
     if (getenv("COOP_INVITESECRET")) return;
     char hex[16] = "";
     if (FILE* f = fopen("coop-host.key", "r")) {
@@ -608,6 +654,48 @@ static void NewId() {
     while (!g_myId || g_myId == was) CoopRandom(&g_myId, 4);
 }
 
+// A greeting from the other side. A host answers another version too, so that both players can read why it does not
+// work.
+static void Greeted(const Hello& e, const sockaddr_in& from, u32 now, bool& other) {
+    if (e.tagLo != (u32)g_tag || e.tagHi != (u32)(g_tag >> 32) || e.h.kind != (g_isHost ? HELLO : WELCOME)) return;
+    u32 conn = g_isHost ? ConnOf(g_myId, e.id) : ConnOf(e.id, g_myId);
+    bool same = e.proto == PROTO;
+    if (g_isHost && g_linked && conn != g_conn) return;
+    if (same && !g_linked) {
+        LinkUp(from, conn, now);
+        Status("Connected.");
+    }
+    if (g_isHost) {
+        if (!same) AdoptPeer(from);
+        SendHello(WELCOME);
+    }
+    if (!same && !g_linked) {
+        other = true;
+        Status(e.proto > PROTO ? "The other player has a newer version of the mod. Update yours."
+                               : "The other player has an older version of the mod. They must update.");
+    }
+}
+
+static void ShowInvite(const char* text) {
+    if (FILE* f = fopen("coop-invite.txt", "w")) {
+        fprintf(f, "%s\n", text);
+        fclose(f);
+    }
+    std::lock_guard<std::mutex> l(g_mx);
+    snprintf(g_invite, sizeof g_invite, "%s", text);
+}
+
+static void ShowTraffic(u32 now) {
+    static u32 at = now;
+    if (now - at < 5000) return;
+    Log("link: %u kbit/s out, round trip %u ms, %u frames of %u bytes, max %u, %u parts dropped, frame %u confirmed %u",
+        g_wireBytes * 8 / (now - at), g_rtt, g_packN, g_packN ? g_packBytes / g_packN : 0, g_packMax, g_lostParts,
+        g_frameN, g_confirmed);
+    at = now;
+    g_wireBytes = g_packN = g_packBytes = g_packMax = g_lostParts = 0;
+}
+
+// The network thread. Meanings: online, the host has an invite code; coded, it is shown; other, another version called.
 static void Run() {
     timeBeginPeriod(1);
     u32 now = NowMs();
@@ -617,11 +705,12 @@ static void Run() {
     bool online = g_isHost && (on[0] ? atoi(on) != 0 : g_fromMenu), open = false, coded = false, other = false;
     static u8 b[4096];
     sockaddr_in from;
-    u32 lastHello = 0, statAt = now, tryAt = now;
+    u32 lastHello = 0, tryAt = now;
     const char* wait =
         g_isHost ? online ? "Getting an invite code..." : "Waiting for the other player." : "Connecting...";
     Status(wait);
     g_running = true;
+    // the host keeps its port, and with it the invite code
     auto drop = [&](const char* why) {
         Status(why);
         g_linked = false;
@@ -632,7 +721,7 @@ static void Run() {
             open = false;
             tryAt = NowMs() + 1000;
         }
-    }; // the host keeps its port, and with it the invite code
+    };
     for (;; CoopSleepMs(1)) {
         now = NowMs();
         int n;
@@ -648,11 +737,12 @@ static void Run() {
             g_byeDone = true;
             return;
         }
+        // nobody answers: look the code up again
         if (!g_linked && !g_isHost && open && (int)(now - tryAt) > 30000) {
             NatStop();
             CloseSocket();
             open = false;
-        } // nobody answers: look the code up again
+        }
         if (!open) {
             if ((int)(now - tryAt) < 0) continue;
             open = g_isHost ? OpenSocket(true) : GuestSocket(now);
@@ -680,30 +770,7 @@ static void Run() {
                 Hello e;
                 if (n < (int)sizeof e) continue;
                 memcpy(&e, b, sizeof e);
-                if (e.tagLo != (u32)g_tag || e.tagHi != (u32)(g_tag >> 32) || h.kind != (g_isHost ? HELLO : WELCOME))
-                    continue;
-                if (g_isHost) {
-                    u32 c = ConnOf(g_myId, e.id);
-                    if (g_linked && c != g_conn) continue;
-                    if (e.proto == PROTO) {
-                        if (!g_linked) {
-                            LinkUp(from, c, now);
-                            Status("Connected.");
-                        }
-                    } else
-                        AdoptPeer(from);
-                    SendHello(WELCOME);
-                } // another version gets an answer too, so that both players can read why it does not work
-                if (e.proto != PROTO) {
-                    if (!g_linked) {
-                        other = true;
-                        Status(e.proto > PROTO ? "The other player has a newer version of the mod. Update yours."
-                                               : "The other player has an older version of the mod. They must update.");
-                    }
-                } else if (!g_isHost && !g_linked) {
-                    LinkUp(from, ConnOf(e.id, g_myId), now);
-                    Status("Connected.");
-                }
+                Greeted(e, from, now, other);
                 continue;
             }
             if (!g_linked || h.conn != g_conn) continue;
@@ -724,14 +791,7 @@ static void Run() {
         }
         if (online && !coded && NatInviteText(text, sizeof text)) {
             coded = true;
-            if (FILE* f = fopen("coop-invite.txt", "w")) {
-                fprintf(f, "%s\n", text);
-                fclose(f);
-            }
-            {
-                std::lock_guard<std::mutex> l(g_mx);
-                snprintf(g_invite, sizeof g_invite, "%s", text);
-            }
+            ShowInvite(text);
             if (!g_linked && !other) Status("Waiting for the other player.");
             Log("the invite code is in coop-invite.txt");
         }
@@ -750,14 +810,7 @@ static void Run() {
         }
         if (g_isHost) SendFrameNow(now);
         SendWaiting(now);
-        if (now - statAt >= 5000) {
-            Log("link: %u kbit/s out, round trip %u ms, %u frames of %u bytes, max %u, %u parts dropped, frame %u "
-                "confirmed %u",
-                g_wireBytes * 8 / (now - statAt), g_rtt, g_packN, g_packN ? g_packBytes / g_packN : 0, g_packMax,
-                g_lostParts, g_frameN, g_confirmed);
-            statAt = now;
-            g_wireBytes = g_packN = g_packBytes = g_packMax = g_lostParts = 0;
-        }
+        ShowTraffic(now);
         NetStats(g_isHost ? "host" : "guest", (float)g_rtt, [](uint32) { return "all"; }, "");
     }
 }

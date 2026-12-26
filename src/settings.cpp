@@ -60,13 +60,16 @@ static void SetValue(const char* n, const char* to) {
 
 // The name and rank of the friend a player aims at. The game keeps one pair for everybody (config strings 11 and 12);
 // here each player has their own.
-static std::string g_aim[2], g_aimSent[2];
-static bool g_aimFresh;
+static std::string g_aim[2], g_aimSent[2]; // the guest's pair, on both sides
 extern "C" {
-u32 g_aimOf;
+u32 g_aimOf; // the player whose aim the game is working out
 void AimEntry();
-} // the guest's pair, on both sides
-__asm__(".globl _AimEntry\n_AimEntry:\n movl %eax, _g_aimOf\n movl $0x534aa0, %ecx\n jmp *%ecx\n");
+}
+__asm__(".globl _AimEntry\n"
+        "_AimEntry:\n"
+        " movl %eax, _g_aimOf\n"
+        " movl $0x534aa0, %ecx\n"
+        " jmp *%ecx\n");
 
 static void __cdecl AimSet(int i, const char* s) {
     if (g_aimOf == E1)
@@ -75,7 +78,8 @@ static void __cdecl AimSet(int i, const char* s) {
         ((void(__cdecl*)(int, const char*))0x448b80)(i, s);
 }
 
-static void __cdecl AimDraw() { // guest: the host's pair came with the mission's config strings, ours goes in its place
+// Guest: the host's pair came with the mission's config strings, ours goes in its place.
+static void __cdecl AimDraw() {
     if (g_aim[0].empty()) return;
     char num[4];
     const char* v[2] = {num, 0};
@@ -96,7 +100,8 @@ static void __cdecl AimDraw() { // guest: the host's pair came with the mission'
     ((void(__cdecl*)())0x4bf8b0)();
 }
 
-void TakeValue(const Bytes& b) { // guest: in its place among the world frames, so it shows when the host saw it
+// Guest: in its place among the world frames, so it shows when the host saw it.
+void TakeValue(const Bytes& b) {
     if (b.empty() || b.back()) return;
     const char* n = (char*)&b[0];
     size_t l = strlen(n) + 1;
@@ -116,43 +121,52 @@ void TakeValue(const Bytes& b) { // guest: in its place among the world frames, 
         }
 }
 
-void Values(bool link) { // link: a new one has begun
+static void SendValue(const char* name, const std::string& value) {
+    Bytes b(name, name + strlen(name) + 1);
+    b.insert(b.end(), value.c_str(), value.c_str() + value.size() + 1);
+    NetSendReliable('V', b);
+}
+
+// Host: whatever has changed, or everything over a new link.
+static void SendValues(bool all) {
     static DWORD at;
-    if (g_host) {
-        if (link) {
-            for (bool& h : g_hasValue) h = false;
-            g_aimFresh = true;
-        }
-        if (!NetUp() || (!link && GetTickCount() - at < 25)) return;
-        at = GetTickCount();
-        for (int i = 0; i < SHARED; i++)
-            if (u32 v = Dvar(kShared[i])) {
-                std::string now = Value(v);
-                if (g_hasValue[i] && g_value[i] == now) continue;
-                g_hasValue[i] = true;
-                g_value[i] = now;
-                Bytes b(kShared[i], kShared[i] + strlen(kShared[i]) + 1);
-                b.insert(b.end(), now.c_str(), now.c_str() + now.size() + 1);
-                NetSendReliable('V', b);
-            }
-        for (int i = 0; i < 2; i++)
-            if (g_aimFresh || g_aimSent[i] != g_aim[i]) {
-                g_aimSent[i] = g_aim[i];
-                char n[] = "aim0";
-                n[3] += i;
-                Bytes b(n, n + 5);
-                b.insert(b.end(), g_aim[i].c_str(), g_aim[i].c_str() + g_aim[i].size() + 1);
-                NetSendReliable('V', b);
-            }
-        g_aimFresh = false;
-        return;
+    static bool fresh;
+    if (all) {
+        for (bool& h : g_hasValue) h = false;
+        fresh = true;
     }
-    if (!NetUp())
-        for (int i = 0; i < SHARED; i++)
-            if (g_hasValue[i]) {
-                g_hasValue[i] = false;
-                SetValue(kShared[i], g_value[i].c_str());
-            }
+    if (!NetUp() || (!all && GetTickCount() - at < 25)) return;
+    at = GetTickCount();
+    for (int i = 0; i < SHARED; i++)
+        if (u32 v = Dvar(kShared[i])) {
+            std::string now = Value(v);
+            if (g_hasValue[i] && g_value[i] == now) continue;
+            g_hasValue[i] = true;
+            g_value[i] = now;
+            SendValue(kShared[i], now);
+        }
+    for (int i = 0; i < 2; i++)
+        if (fresh || g_aimSent[i] != g_aim[i]) {
+            g_aimSent[i] = g_aim[i];
+            SendValue(i ? "aim1" : "aim0", g_aim[i]);
+        }
+    fresh = false;
+}
+
+// Guest, once the link is gone: their own settings again.
+static void RestoreValues() {
+    for (int i = 0; i < SHARED; i++)
+        if (g_hasValue[i]) {
+            g_hasValue[i] = false;
+            SetValue(kShared[i], g_value[i].c_str());
+        }
+}
+
+void Values(bool link) {
+    if (g_host)
+        SendValues(link);
+    else if (!NetUp())
+        RestoreValues();
 }
 
 void HookSettings() {

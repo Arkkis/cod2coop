@@ -5,8 +5,10 @@
 #include <string.h>
 #include "../third_party/zlib/zlib.h"
 
-static const int XYZ[6] = {
-    32, 36, 40, 68, 72, 76}; // the entity state's position and angles; everything else is compared as whole words
+// the entity state's position and angles; everything else is compared as whole words
+static const int XYZ[6] = {32, 36, 40, 68, 72, 76};
+static const int WORDS = STATESZ / 4;
+static const u32 MAXIDS = 2048; // entities and animations have smaller numbers
 static const u32 MOVEWORDS = 7u << 8 | 7u << 17;
 static const u8 F_RAWMOVE = 1, F_TAIL = 2, F_NEW = 4;
 
@@ -96,11 +98,11 @@ bool FrameFromDemo(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& 
     Rd r(ents);
     for (auto& e : out.ents) {
         int at = 0;
-        while (at < 160) {
+        while (at < STATESZ) {
             u8 b = r.B();
             int z = b & 63, l = b >> 6;
             if (!l) l = r.B();
-            if (r.bad || at + l + z > 160 || l + z == 0) return false;
+            if (r.bad || at + l + z > STATESZ || l + z == 0) return false;
             memcpy(e.state + at, r.Get(l), l);
             at += l;
             memset(e.state + at, 0, z);
@@ -134,15 +136,14 @@ void FrameToDemo(const Frame& f, int seq, Bytes& o) {
     Add(o, head, 8);
     Add(o, f.msg.data(), f.msg.size());
     for (auto& e : f.ents) {
-        for (int at = 0;
-             at <
-             160;) { // literals, then up to 63 zeros; the first byte is always a literal, as in the engine's own writer
+        // literals, then up to 63 zeros; the first byte is always a literal, as in the engine's own writer
+        for (int at = 0; at < STATESZ;) {
             int l = 1, z = 0;
             for (;;) {
-                while (at + l < 160 && l < 255 && e.state[at + l]) l++;
+                while (at + l < STATESZ && l < 255 && e.state[at + l]) l++;
                 z = 0;
-                while (at + l + z < 160 && z < 63 && !e.state[at + l + z]) z++;
-                if (z > 2 || at + l + z >= 160 || l + z >= 255) break;
+                while (at + l + z < STATESZ && z < 63 && !e.state[at + l + z]) z++;
+                if (z > 2 || at + l + z >= STATESZ || l + z >= 255) break;
                 l += z;
             }
             if (l < 4)
@@ -176,9 +177,10 @@ static u32 Word(const Bytes& b, size_t at) {
     return v;
 }
 
+// 0, or 1/65536 to 1.
 static bool Time(u32 w) {
     return !w || (w >= 0x37800000 && w < 0x3f800000);
-} // 0, or 1/65536 to 1
+}
 
 static int Tick(const Bytes& b, size_t at) {
     float v;
@@ -192,13 +194,13 @@ static void SetTick(Bytes& b, size_t at, int q) {
 }
 
 void FrameClocks(Frame& f, FrameTimes& t) {
-    std::vector<const FrameAnim*> old(2048);
+    std::vector<const FrameAnim*> old(MAXIDS);
     for (auto& a : t.last)
-        if (a.id < 2048) old[a.id] = &a;
+        if (a.id < MAXIDS) old[a.id] = &a;
     std::vector<FrameAnim> now = f.anims;
     for (size_t i = 0; i < now.size(); i++) {
         FrameAnim &a = now[i], &o = f.anims[i];
-        const FrameAnim* p = a.id < 2048 ? old[a.id] : 0;
+        const FrameAnim* p = a.id < MAXIDS ? old[a.id] : 0;
         if (!p || p->tree.size() != a.tree.size() || a.tree.size() < 8) continue;
         size_t k = 0;
         for (size_t at = 0; at + 8 <= a.tree.size(); at++) {
@@ -248,75 +250,106 @@ static Bytes Dict(const Frame* b) {
     return d;
 }
 
-struct Index {
-    std::vector<int> at;
-
-    Index() : at(2048, -1) {}
-
-    int operator[](u32 i) const { return i < 2048 ? at[i] : -1; }
-
-    void Set(u32 i, int v) {
-        if (i < 2048) at[i] = v;
-    }
-};
-
 static u16 Num(const u8* s) {
     u16 v;
     memcpy(&v, s + 8, 2);
     return v;
 }
 
-Bytes FramePack(Frame& f, const Frame* base, int span) {
-    static const FrameEnt fresh = {};
-    static const Bytes none;
-    Index ie, ia;
-    if (base) {
-        for (size_t i = 0; i < base->ents.size(); i++) ie.Set(Num(base->ents[i].state), i);
-        for (size_t i = 0; i < base->anims.size(); i++) ia.Set(base->anims[i].id, i);
+// The older frame, and where in it each entity and animation is; -1: not there.
+struct Base {
+    const Frame* f;
+    int span;
+    std::vector<int> ents, anims;
+
+    Base(const Frame* base, int span) : f(base), span(span), ents(MAXIDS, -1), anims(MAXIDS, -1) {
+        if (!f) return;
+        for (size_t i = 0; i < f->ents.size(); i++) Set(ents, Num(f->ents[i].state), i);
+        for (size_t i = 0; i < f->anims.size(); i++) Set(anims, f->anims[i].id, i);
     }
-    Bytes o, nums, flags, words, move[6], tails;
-    AddV(o, f.msg.size());
-    Add(o, f.msg.data(), f.msg.size());
+
+    const FrameEnt* Ent(u32 n) const { return n < MAXIDS && ents[n] >= 0 ? &f->ents[ents[n]] : 0; }
+
+    const FrameAnim* Anim(u32 n) const { return n < MAXIDS && anims[n] >= 0 ? &f->anims[anims[n]] : 0; }
+
+private:
+    static void Set(std::vector<int>& at, u32 n, int i) {
+        if (n < MAXIDS) at[n] = i;
+    }
+};
+
+static bool Moving(int word) {
+    return word < 32 && MOVEWORDS >> word & 1;
+}
+
+static void AddBlock(Bytes& o, const Bytes& b) {
+    AddV(o, b.size());
+    Add(o, b.data(), b.size());
+}
+
+// A block of its own, as a copy. Bad: empty, and r.bad.
+static Bytes TakeBlock(Rd& r) {
+    u32 n = r.V();
+    const u8* p = r.Get(n);
+    return r.bad ? Bytes() : Bytes(p, p + n);
+}
+
+// The entities' numbers: the same ones as before, or a list.
+static void PackIds(const Frame& f, const Frame* base, Bytes& o) {
     bool same = base && base->ents.size() == f.ents.size();
-    if (same)
-        for (size_t i = 0; i < f.ents.size(); i++)
-            if (Num(f.ents[i].state) != Num(base->ents[i].state)) {
-                same = false;
-                break;
-            }
+    for (size_t i = 0; same && i < f.ents.size(); i++) same = Num(f.ents[i].state) == Num(base->ents[i].state);
     o.push_back(same);
-    if (!same) {
-        AddV(o, f.ents.size());
-        int last = 0;
-        for (auto& e : f.ents) {
-            int n = Num(e.state);
-            AddV(o, Zig(n - last));
-            last = n;
-        }
-    }
-    u32 gap = 0;
+    if (same) return;
+    AddV(o, f.ents.size());
+    int last = 0;
     for (auto& e : f.ents) {
-        int bi = ie[Num(e.state)];
-        const FrameEnt& be = bi < 0 ? fresh : base->ents[bi];
-        const u8* old = be.state;
-        const Bytes& ot = be.tail;
+        int n = Num(e.state);
+        AddV(o, Zig(n - last));
+        last = n;
+    }
+}
+
+static bool UnpackIds(Rd& r, const Frame* base, std::vector<u16>& ids) {
+    if (r.B()) {
+        if (!base) return false;
+        for (auto& e : base->ents) ids.push_back(Num(e.state));
+        return true;
+    }
+    u32 c = r.V();
+    if (c > MAXIDS) return false;
+    int last = 0;
+    while (c--) {
+        last = (int)((u32)last + (u32)Zag(r.V()));
+        ids.push_back(last);
+    }
+    return true;
+}
+
+// The changed entities: how many unchanged ones lie before each, flags and a bit per changed word, the movements, the
+// other words, the tails. Each kind in a block of its own, which packs better.
+static void PackEnts(Frame& f, const Base& base, Bytes& o) {
+    static const FrameEnt fresh = {};
+    Bytes nums, flags, words, move[6], tails;
+    u32 gap = 0, count = 0;
+    for (auto& e : f.ents) {
+        const FrameEnt* old = base.Ent(Num(e.state));
+        const FrameEnt& b = old ? *old : fresh;
         unsigned long long mask = 0;
-        for (int w = 0; w < 40; w++)
-            if (memcmp(e.state + w * 4, old + w * 4, 4)) mask |= 1ull << w;
-        if (bi < 0) mask &= ~4ull;                             // the number itself is known from the list ...
-        if (bi < 0 && (e.state[10] || e.state[11])) mask |= 4; // ... unless the word holds more
-        u8 fl = bi < 0 ? F_NEW : 0;
-        if (e.tail != ot) fl |= F_TAIL;
-        int qa[6], qb[6], dq[6];
-        bool steps = AllSteps(e.state, qa) && AllSteps(old, qb);
-        e.span = span;
+        for (int w = 0; w < WORDS; w++)
+            if (memcmp(e.state + w * 4, b.state + w * 4, 4)) mask |= 1ull << w;
+        if (!old) mask &= ~4ull;                             // the number itself is known from the list ...
+        if (!old && (e.state[10] || e.state[11])) mask |= 4; // ... unless the word holds more
+        u8 fl = old ? 0 : F_NEW;
+        if (e.tail != b.tail) fl |= F_TAIL;
+        int now[6], was[6], more[6];
+        e.span = base.span;
         memset(e.v, 0, sizeof e.v);
-        if (steps) {
+        if (AllSteps(e.state, now) && AllSteps(b.state, was)) {
             mask &= ~(unsigned long long)MOVEWORDS;
             for (int k = 0; k < 6; k++) {
-                dq[k] = qa[k] - Guess(be, k, qb[k], span);
-                if (dq[k]) mask |= 1ull << (XYZ[k] / 4);
-                if (bi >= 0) e.v[k] = qa[k] - qb[k];
+                more[k] = now[k] - Guess(b, k, was[k], base.span);
+                if (more[k]) mask |= 1ull << (XYZ[k] / 4);
+                if (old) e.v[k] = now[k] - was[k];
             }
         } else if (mask & MOVEWORDS)
             fl |= F_RAWMOVE;
@@ -324,94 +357,227 @@ Bytes FramePack(Frame& f, const Frame* base, int span) {
             gap++;
             continue;
         }
+        count++;
         AddV(nums, gap);
         gap = 0;
         flags.push_back(fl);
-        bool raw = fl & F_RAWMOVE;
-        u32 rest = 0; // a bit per changed word, then the words
-        for (int b = 0; b < 40; b += 8)
-            if (mask >> b & 255) rest |= 1u << (b / 8);
+        u8 rest = 0; // which bytes of the mask follow
+        for (int i = 0; i < WORDS / 8; i++)
+            if (mask >> (i * 8) & 255) rest |= 1u << i;
         flags.push_back(rest);
-        for (int b = 0; b < 40; b += 8)
-            if (rest >> (b / 8) & 1) flags.push_back(mask >> b & 255);
-        for (int w = 0, k = 0; w < 40; w++) {
-            bool mv = MOVEWORDS >> (w & 31) & 1 && w < 32;
+        for (int i = 0; i < WORDS / 8; i++)
+            if (rest >> i & 1) flags.push_back(mask >> (i * 8) & 255);
+        for (int w = 0, k = 0; w < WORDS; w++) {
             if (mask >> w & 1) {
-                if (mv && !raw)
-                    AddV(move[k], Zig(dq[k]));
+                if (Moving(w) && !(fl & F_RAWMOVE))
+                    AddV(move[k], Zig(more[k]));
                 else
                     Add(words, e.state + w * 4, 4);
             }
-            k += mv;
+            k += Moving(w);
         }
         if (fl & F_TAIL) {
             tails.push_back(e.tail.size());
             Add(tails, e.tail.data(), e.tail.size());
         }
     }
-    AddV(o, flags.empty() ? 0 : 1);
-    if (!flags.empty()) {
-        u32 cnt = 0;
-        for (u8 b : nums) cnt += !(b & 128);
-        AddV(o, cnt);
+    AddV(o, count ? 1 : 0);
+    if (count) AddV(o, count);
+    AddBlock(o, nums);
+    AddBlock(o, flags);
+    for (auto& m : move) AddBlock(o, m);
+    AddBlock(o, words);
+    AddBlock(o, tails);
+}
+
+// An entity that nothing is said about: new and empty, or gone on as it did.
+static void Expect(FrameEnt& e, u16 id, const FrameEnt* old, int span) {
+    if (!old) {
+        memset(e.state, 0, STATESZ);
+        memcpy(e.state + 8, &id, 2);
+        e.span = span;
+        return;
     }
-    for (const Bytes* b : {&nums, &flags, &move[0], &move[1], &move[2], &move[3], &move[4], &move[5], &words, &tails}) {
-        AddV(o, b->size());
-        Add(o, b->data(), b->size());
+    e = *old;
+    e.span = span;
+    memset(e.v, 0, sizeof e.v);
+    int q[6];
+    if (!AllSteps(old->state, q)) return;
+    for (int k = 0; k < 6; k++) {
+        int g = Guess(*old, k, q[k], span);
+        if (g != q[k]) {
+            SetSteps(e.state, k, g);
+            e.v[k] = g - q[k];
+        }
     }
+}
+
+static bool UnpackEnts(Rd& r, const Base& base, Frame& f) {
+    std::vector<u16> ids;
+    if (!UnpackIds(r, base.f, ids)) return false;
+    f.ents.assign(ids.size(), FrameEnt());
+    for (size_t i = 0; i < ids.size(); i++) Expect(f.ents[i], ids[i], base.Ent(ids[i]), base.span);
+    u32 count = r.V() ? r.V() : 0;
+    Bytes block[10];
+    for (auto& b : block) b = TakeBlock(r);
+    if (r.bad) return false;
+    Rd nums(block[0]), flags(block[1]), words(block[8]), tails(block[9]);
+    std::vector<Rd> move(block + 2, block + 8);
+    for (size_t i = 0; count--; i++) {
+        i += nums.V();
+        if (nums.bad || i >= f.ents.size()) return false;
+        FrameEnt& e = f.ents[i];
+        const FrameEnt* old = base.Ent(ids[i]);
+        u8 fl = flags.B(), rest = flags.B();
+        unsigned long long mask = 0;
+        for (int b = 0; b < WORDS / 8; b++)
+            if (rest >> b & 1) mask |= (unsigned long long)flags.B() << (b * 8);
+        if (!(fl & F_NEW) != !!old) return false;
+        if (fl & F_RAWMOVE) {
+            memset(e.v, 0, sizeof e.v);
+            if (old)
+                for (int k : XYZ) memcpy(e.state + k, old->state + k, 4);
+        }
+        for (int w = 0, k = 0; w < WORDS; w++) {
+            if (mask >> w & 1) {
+                if (Moving(w) && !(fl & F_RAWMOVE)) {
+                    int q = 0, d = Zag(move[k].V());
+                    if (old) {
+                        if (!Steps(old->state, k, q)) return false;
+                        q = Guess(*old, k, q, base.span);
+                        e.v[k] += d;
+                    }
+                    SetSteps(e.state, k, (int)((u32)q + (u32)d)); // the guess alone may lie outside what Steps takes
+                } else
+                    memcpy(e.state + w * 4, words.Get(4), 4);
+            }
+            k += Moving(w);
+        }
+        if (fl & F_TAIL) {
+            int t = tails.B();
+            const u8* q = tails.Get(t);
+            if (tails.bad) return false;
+            e.tail.assign(q, q + t);
+        }
+    }
+    for (Rd& m : move)
+        if (m.bad) return false;
+    return !flags.bad && !words.bad;
+}
+
+// How an animation travels: as the old one with its clocks moved on, with other bytes changed too, or anew. The first
+// two also with a new list of clocks (+3).
+enum { SAME, CHANGED, ANEW, CLOCKS };
+
+static void AddClocks(Bytes& o, const std::vector<u16>& clocks) {
+    AddV(o, clocks.size());
+    int last = 0;
+    for (u16 c : clocks) {
+        AddV(o, c - last);
+        last = c;
+    }
+}
+
+static bool TakeClocks(Rd& r, size_t size, std::vector<u16>& clocks) {
+    u32 n = r.V(), at = 0;
+    if (r.bad || n > 8192) return false;
+    clocks.clear();
+    while (n--) {
+        at += r.V();
+        if (r.bad || at + 8 > size) return false;
+        clocks.push_back(at);
+    }
+    return true;
+}
+
+static void PackAnims(const Frame& f, const Base& base, Bytes& o) {
     Bytes ticks, trees;
     AddV(o, f.anims.size());
     u32 last = 0;
     for (auto& a : f.anims) {
-        int bi = ia[a.id];
-        const Bytes& old = bi < 0 ? none : base->anims[bi].tree;
-        int how = bi < 0 || old.size() != a.tree.size() ? 2 : 1;
-        Bytes x;
-        if (how == 1) {
-            x = old;
-            auto& bc = base->anims[bi].clocks;
-            bool ahead = bc == a.clocks;
-            Bytes off;
-            if (!ahead) {
-                AddV(off, a.clocks.size());
-                int l = 0;
-                for (u16 c : a.clocks) {
-                    AddV(off, c - l);
-                    l = c;
-                }
-            }
+        const FrameAnim* old = base.Anim(a.id);
+        int how = ANEW;
+        if (!old || old->tree.size() != a.tree.size()) {
+            AddClocks(ticks, a.clocks);
+            Add(trees, a.tree.data(), a.tree.size());
+        } else {
+            Bytes x = old->tree;
+            bool list = old->clocks != a.clocks;
+            if (list) AddClocks(ticks, a.clocks);
             for (u16 c : a.clocks) {
                 int t, b;
-                Ahead(base->anims[bi], c, span, t, b);
-                AddV(off, Zig((short)(Tick(a.tree, c) - t)));
-                AddV(off, Zig((short)(Tick(a.tree, c + 4) - b)));
+                Ahead(*old, c, base.span, t, b);
+                AddV(ticks, Zig((short)(Tick(a.tree, c) - t)));
+                AddV(ticks, Zig((short)(Tick(a.tree, c + 4) - b)));
                 memcpy(&x[c], &a.tree[c], 8);
             }
-            how = (x == a.tree ? 0 : 1) + (ahead ? 0 : 3);
-            Add(ticks, off.data(), off.size());
-        } else {
-            AddV(ticks, a.clocks.size());
-            int l = 0;
-            for (u16 c : a.clocks) {
-                AddV(ticks, c - l);
-                l = c;
-            }
+            how = x == a.tree ? SAME : CHANGED;
+            if (how == CHANGED)
+                for (size_t i = 0; i < x.size(); i++) trees.push_back(a.tree[i] ^ x[i]);
+            if (list) how += CLOCKS;
         }
         AddV(o, (a.id - last) * 5 + how);
         last = a.id;
-        if (how == 2) {
-            AddV(o, a.tree.size());
-            Add(trees, a.tree.data(), a.tree.size());
-        } else if (how % 3 == 1)
-            for (size_t i = 0; i < x.size(); i++) trees.push_back(a.tree[i] ^ x[i]);
+        if (how == ANEW) AddV(o, a.tree.size());
     }
-    AddV(o, ticks.size());
-    Add(o, ticks.data(), ticks.size());
+    AddBlock(o, ticks);
     Add(o, trees.data(), trees.size());
-    Bytes d = Dict(base);
+}
+
+static bool UnpackAnims(Rd& r, const Base& base, Frame& f) {
+    u32 count = r.V(), id = 0;
+    if (r.bad || count > MAXIDS) return false;
+    std::vector<u8> how(count);
+    std::vector<u32> size(count);
+    f.anims.assign(count, FrameAnim());
+    for (u32 i = 0; i < count; i++) {
+        u32 v = r.V();
+        id += v / 5;
+        how[i] = v % 5;
+        f.anims[i].id = id;
+        if (how[i] == ANEW)
+            size[i] = r.V();
+        else if (const FrameAnim* old = base.Anim(id))
+            size[i] = old->tree.size();
+        else
+            return false;
+    }
+    Bytes block = TakeBlock(r);
+    if (r.bad) return false;
+    Rd ticks(block);
+    for (u32 i = 0; i < count; i++) {
+        FrameAnim& a = f.anims[i];
+        const FrameAnim* old = how[i] == ANEW ? 0 : base.Anim(a.id);
+        if (old) {
+            a.tree = old->tree;
+            a.clocks = old->clocks;
+        }
+        if (how[i] >= ANEW && !TakeClocks(ticks, size[i], a.clocks)) return false;
+        if (old)
+            for (u16 c : a.clocks) {
+                int t, b;
+                Ahead(*old, c, base.span, t, b);
+                t += Zag(ticks.V());
+                b += Zag(ticks.V());
+                SetTick(a.tree, c, t);
+                SetTick(a.tree, c + 4, b);
+            }
+        if (how[i] % 3 == SAME) continue;
+        const u8* q = r.Get(size[i]);
+        if (r.bad) return false;
+        if (old)
+            for (size_t k = 0; k < a.tree.size(); k++) a.tree[k] ^= q[k];
+        else
+            a.tree.assign(q, q + size[i]);
+    }
+    return true;
+}
+
+// The length before packing, then the packed bytes.
+static Bytes Deflate(Bytes& o, const Bytes& dict) {
     z_stream z = {};
     deflateInit2(&z, 6, Z_DEFLATED, -15, 9, Z_DEFAULT_STRATEGY);
-    if (!d.empty()) deflateSetDictionary(&z, d.data(), d.size());
+    if (!dict.empty()) deflateSetDictionary(&z, dict.data(), dict.size());
     u32 n = o.size();
     Bytes r(4 + deflateBound(&z, n) + 64);
     memcpy(r.data(), &n, 4);
@@ -425,178 +591,39 @@ Bytes FramePack(Frame& f, const Frame* base, int span) {
     return r;
 }
 
-bool FrameUnpack(const Bytes& in, const Frame* base, int span, Frame& f) {
+static bool Inflate(const Bytes& in, const Bytes& dict, Bytes& out) {
     if (in.size() < 5) return false;
     u32 n;
     memcpy(&n, in.data(), 4);
     if (n > 4 << 20) return false;
-    Bytes raw(n), d = Dict(base);
+    out.resize(n);
     z_stream z = {};
     inflateInit2(&z, -15);
-    if (!d.empty()) inflateSetDictionary(&z, d.data(), d.size());
+    if (!dict.empty()) inflateSetDictionary(&z, dict.data(), dict.size());
     z.next_in = (Bytef*)in.data() + 4;
     z.avail_in = in.size() - 4;
-    z.next_out = raw.data();
+    z.next_out = out.data();
     z.avail_out = n;
-    int zr = inflate(&z, Z_FINISH);
-    bool ok = zr == Z_STREAM_END && z.total_out == n;
+    bool ok = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == n;
     inflateEnd(&z);
-    if (!ok) return false;
-    Index ie, ia;
-    if (base) {
-        for (size_t i = 0; i < base->ents.size(); i++) ie.Set(Num(base->ents[i].state), i);
-        for (size_t i = 0; i < base->anims.size(); i++) ia.Set(base->anims[i].id, i);
-    }
+    return ok;
+}
+
+Bytes FramePack(Frame& f, const Frame* old, int span) {
+    Base base(old, span);
+    Bytes o;
+    AddBlock(o, f.msg);
+    PackIds(f, old, o);
+    PackEnts(f, base, o);
+    PackAnims(f, base, o);
+    return Deflate(o, Dict(old));
+}
+
+bool FrameUnpack(const Bytes& in, const Frame* old, int span, Frame& f) {
+    Bytes raw;
+    if (!Inflate(in, Dict(old), raw)) return false;
+    Base base(old, span);
     Rd r(raw);
-    u32 l = r.V();
-    const u8* p = r.Get(l);
-    if (r.bad) return false;
-    f.msg.assign(p, p + l);
-    std::vector<u16> ids;
-    if (r.B()) {
-        if (!base) return false;
-        for (auto& e : base->ents) ids.push_back(Num(e.state));
-    } else {
-        u32 c = r.V();
-        if (c > 2048) return false;
-        int last = 0;
-        while (c--) {
-            last = (int)((u32)last + (u32)Zag(r.V()));
-            ids.push_back(last);
-        }
-    }
-    f.ents.assign(ids.size(), FrameEnt());
-    std::vector<char> isNew(ids.size());
-    for (size_t i = 0; i < ids.size(); i++) {
-        int bi = ie[ids[i]];
-        if (bi < 0) {
-            memset(f.ents[i].state, 0, 160);
-            memcpy(f.ents[i].state + 8, &ids[i], 2);
-            isNew[i] = 1;
-            f.ents[i].span = span;
-            continue;
-        }
-        FrameEnt& e = f.ents[i];
-        const FrameEnt& b = base->ents[bi];
-        e = b;
-        e.span = span;
-        memset(e.v, 0, sizeof e.v);
-        int q[6];
-        if (AllSteps(b.state, q))
-            for (int k = 0; k < 6; k++) {
-                int g = Guess(b, k, q[k], span);
-                if (g != q[k]) {
-                    SetSteps(e.state, k, g);
-                    e.v[k] = g - q[k];
-                }
-            }
-    }
-    u32 cnt = r.V() ? r.V() : 0;
-    Bytes s[10];
-    for (auto& b : s) {
-        u32 k = r.V();
-        const u8* q = r.Get(k);
-        if (r.bad) return false;
-        b.assign(q, q + k);
-    }
-    Rd nums(s[0]), flags(s[1]), m0(s[2]), m1(s[3]), m2(s[4]), m3(s[5]), m4(s[6]), m5(s[7]), words(s[8]), tails(s[9]);
-    Rd* mv[6] = {&m0, &m1, &m2, &m3, &m4, &m5};
-    for (size_t i = 0; cnt--; i++) {
-        i += nums.V();
-        if (nums.bad || i >= f.ents.size()) return false;
-        FrameEnt& e = f.ents[i];
-        u8 fl = flags.B(), rest = flags.B();
-        unsigned long long mask = 0;
-        for (int b = 0; b < 5; b++)
-            if (rest >> b & 1) mask |= (unsigned long long)flags.B() << (b * 8);
-        if (!!(fl & F_NEW) != !!isNew[i]) return false;
-        if (fl & F_RAWMOVE) {
-            memset(e.v, 0, sizeof e.v);
-            if (!isNew[i])
-                for (int k = 0; k < 6; k++) memcpy(e.state + XYZ[k], base->ents[ie[ids[i]]].state + XYZ[k], 4);
-        }
-        for (int w = 0, k = 0; w < 40; w++) {
-            bool m = w < 32 && MOVEWORDS >> w & 1;
-            if (mask >> w & 1) {
-                if (m && !(fl & F_RAWMOVE)) {
-                    int q = 0, d = Zag(mv[k]->V());
-                    if (!isNew[i]) {
-                        const FrameEnt& b = base->ents[ie[ids[i]]];
-                        if (!Steps(b.state, k, q)) return false;
-                        q = Guess(b, k, q, span);
-                    }
-                    SetSteps(e.state, k, (int)((u32)q + (u32)d)); /* the guess alone may lie outside what Steps takes */
-                    if (!isNew[i]) e.v[k] += d;
-                } else
-                    memcpy(e.state + w * 4, words.Get(4), 4);
-            }
-            k += m;
-        }
-        if (fl & F_TAIL) {
-            int t = tails.B();
-            const u8* q = tails.Get(t);
-            if (tails.bad) return false;
-            e.tail.assign(q, q + t);
-        }
-    }
-    if (flags.bad || words.bad) return false;
-    for (Rd* m : mv)
-        if (m->bad) return false;
-    u32 c = r.V(), id = 0;
-    if (r.bad || c > 2048) return false;
-    std::vector<u8> how(c);
-    std::vector<u32> len(c);
-    f.anims.assign(c, FrameAnim());
-    for (u32 i = 0; i < c; i++) {
-        u32 v = r.V();
-        id += v / 5;
-        how[i] = v % 5;
-        f.anims[i].id = id;
-        if (how[i] == 2)
-            len[i] = r.V();
-        else if (ia[id] < 0)
-            return false;
-    }
-    u32 nt = r.V();
-    const u8* tp = r.Get(nt);
-    if (r.bad) return false;
-    Bytes tb(tp, tp + nt);
-    Rd ticks(tb);
-    for (u32 i = 0; i < c; i++) {
-        FrameAnim& a = f.anims[i];
-        const FrameAnim* b = how[i] == 2 ? 0 : &base->anims[ia[a.id]];
-        if (b) {
-            a.tree = b->tree;
-            len[i] = b->tree.size();
-            if (how[i] < 2) a.clocks = b->clocks;
-        }
-        if (how[i] >= 2) {
-            u32 k = ticks.V(), at = 0;
-            if (ticks.bad || k > 8192) return false;
-            while (k--) {
-                at += ticks.V();
-                if (ticks.bad || at + 8 > len[i]) return false;
-                a.clocks.push_back(at);
-            }
-        }
-        if (b)
-            for (u16 k : a.clocks) {
-                int t, o;
-                Ahead(*b, k, span, t, o);
-                t += Zag(ticks.V());
-                o += Zag(ticks.V());
-                SetTick(a.tree, k, t);
-                SetTick(a.tree, k + 4, o);
-            }
-        if (how[i] == 2) {
-            const u8* q = r.Get(len[i]);
-            if (r.bad) return false;
-            a.tree.assign(q, q + len[i]);
-        } else if (how[i] % 3 == 1) {
-            const u8* q = r.Get(len[i]);
-            if (r.bad) return false;
-            for (size_t k = 0; k < a.tree.size(); k++) a.tree[k] ^= q[k];
-        }
-    }
-    return !r.bad && r.at == r.n;
+    f.msg = TakeBlock(r);
+    return !r.bad && UnpackEnts(r, base, f) && UnpackAnims(r, base, f) && !r.bad && r.at == r.n;
 }
