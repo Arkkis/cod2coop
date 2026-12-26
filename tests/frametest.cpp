@@ -5,7 +5,8 @@
 #include <string.h>
 #include <deque>
 
-static bool Alike(const Frame& a, const Frame& b) { // what the next frame builds on
+// what the next frame builds on
+static bool Alike(const Frame& a, const Frame& b) {
     for (size_t i = 0; i < a.ents.size(); i++)
         if (memcmp(a.ents[i].v, b.ents[i].v, sizeof a.ents[i].v) || a.ents[i].span != b.ents[i].span) return false;
     for (size_t i = 0; i < a.anims.size(); i++)
