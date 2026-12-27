@@ -18,13 +18,13 @@ if [ -n "$un" ]; then
 	echo "Co-op mod removed from $game"
 	echo "Left there, if you used it, to delete by hand: d3d9.ini, coop-host.key, the texts and logs coop*.txt and coop*.log, main/coop-saves.dat, main/demos/coop.spd, and the co-op saves in main/players/<profile>/coop"; exit 0
 fi
-# the mod works with one build of the game only: the one with this time in its header
+# the mod works with one build of the game only: the one with this time in its header (Steam), or with the same code under another header (disc)
 exe="$game/CoD2SP_s.exe"; pe=$(od -An -tu4 -j60 -N4 "$exe" | tr -d ' ')
-[ "$(od -An -tx4 -j$((pe + 8)) -N4 "$exe" | tr -d ' ')" = 442ca3f7 ] || { echo "This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: the Steam version 1.3. Nothing was changed."; exit 1; }
+[ "$(od -An -tx4 -j$((pe + 8)) -N4 "$exe" | tr -d ' ')" = 442ca3f7 ] || [ "$(tail -c +8193 "$exe" | head -c 1470464 | sha256sum | cut -d' ' -f1)" = 3fae47e46dac9aaa515d68d58489338ebe43b65d2bff4ac047307e66c23fa680 ] || { echo "This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: version 1.3. Nothing was changed."; exit 1; }
 [ -f "$here/d3d9.dll" ] || { echo "d3d9.dll is missing beside this script."; exit 1; }
 if [ -f "$dll" ] && ! ours "$dll"; then # another mod's file: kept, and put back by --uninstall
 	[ -e "$old" ] && { echo "$dll belongs to another mod and $old exists already. Nothing was changed."; exit 1; }
 	mv "$dll" "$old" || fail; echo "Another mod's d3d9.dll was kept as d3d9.dll.before-coop"
 fi
 cp "$here/d3d9.dll" "$dll.new" && mv "$dll.new" "$dll" || fail
-echo "Co-op mod installed in $game"; echo "Start the game from Steam and choose Co-op in the main menu."
+echo "Co-op mod installed in $game"; echo "Start the game and choose Co-op in the main menu."

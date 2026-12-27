@@ -20,13 +20,14 @@ try {
 		Write-Host "Co-op mod removed from $Game"
 		Write-Host 'Left there, if you used it, to delete by hand: d3d9.ini, coop-host.key, the texts and logs coop*.txt and coop*.log, main\coop-saves.dat, main\demos\coop.spd, and the co-op saves in main\players\<profile>\coop'; exit 0
 	}
-	# the mod works with one build of the game only: the one with this time in its header
+	# the mod works with one build of the game only: the one with this time in its header (Steam), or with the same code under another header (disc)
 	$exe = [IO.File]::ReadAllBytes((In-Folder 'CoD2SP_s.exe')); $pe = [BitConverter]::ToInt32($exe, 60)
-	if ([BitConverter]::ToUInt32($exe, $pe + 8) -ne 0x442ca3f7) { Write-Host 'This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: the Steam version 1.3. Nothing was changed.'; exit 1 }
+	$code = if ($exe.Length -gt 0x169000) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($exe, 0x2000, 0x167000)).Replace('-', '') }
+	if ([BitConverter]::ToUInt32($exe, $pe + 8) -ne 0x442ca3f7 -and $code -ne '3fae47e46dac9aaa515d68d58489338ebe43b65d2bff4ac047307e66c23fa680') { Write-Host 'This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: version 1.3. Nothing was changed.'; exit 1 }
 	if (-not [IO.File]::Exists($new)) { Write-Host 'd3d9.dll is missing beside this script. Unpack the whole zip first.'; exit 1 }
 	if ([IO.File]::Exists($dll) -and -not (Ours $dll)) { # another mod's file: kept, and put back by -Uninstall
 		if ([IO.File]::Exists($old)) { Write-Host "$dll belongs to another mod and $old exists already. Nothing was changed."; exit 1 }
 		[IO.File]::Move($dll, $old); Write-Host "Another mod's d3d9.dll was kept as d3d9.dll.before-coop" }
 	[IO.File]::Copy($new, $dll, $true)
-	Write-Host "Co-op mod installed in $Game"; Write-Host 'Start the game from Steam and choose Co-op in the main menu.'
+	Write-Host "Co-op mod installed in $Game"; Write-Host 'Start the game and choose Co-op in the main menu.'
 } catch { Write-Host "Failed: $($_.Exception.Message)"; Write-Host 'Close the game first. If the folder is protected, run this as administrator.'; exit 1 }

@@ -1,6 +1,6 @@
 # cod2coop
 
-Two-player co-op for the whole Call of Duty 2 campaign (`CoD2SP_s.exe`, your own Steam copy of the game). The host runs the mission. The
+Two-player co-op for the whole Call of Duty 2 campaign (`CoD2SP_s.exe`, your own copy of the game, version 1.3). The host runs the mission. The
 second player is a real player on the host's game, and their own game shows the host's world live.
 
 A fan project: not made, supported or approved by Activision or Infinity Ward. Call of Duty is a trademark of Activision.
@@ -58,8 +58,8 @@ User and computer names, network addresses, mail addresses and links are taken o
 
 ## Troubleshooting
 Everything named here is beside the game (Steam: right-click the game, **Manage**, **Browse local files**).
-- **No Co-op in the main menu**: `d3d9.dll` is missing. Some antivirus programs remove it: put it back with the installer and allow the file. The mod is made for Steam's
-  `CoD2SP_s.exe`, not for the multiplayer game or a disc version.
+- **No Co-op in the main menu**: `d3d9.dll` is missing. Some antivirus programs remove it: put it back with the installer and allow the file. The mod is made for
+  `CoD2SP_s.exe` of version 1.3, not for the multiplayer game. Steam's works, and so does a disc version whose program holds the same code; the installer checks it. For a game outside Steam give its folder: `install.bat -Game "C:\path\to\Call of Duty 2"`, `bash install.sh "/path/to/Call of Duty 2"`.
 - **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router (only with the invite code on), or use a VPN such as Tailscale or ZeroTier.
 - **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
 - **The page says that the versions differ**: the one with the older version restarts the game and presses **Install**, or both install the same `cod2coop.zip`.

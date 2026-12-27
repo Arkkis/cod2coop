@@ -10,6 +10,7 @@
 #include "game.h"
 #include "../core/shared/coop_os.h"
 #include "../core/shared/coop_rules.h"
+#include "../core/shared/coop_update.h"
 
 static FILE* g_log;
 static char g_logName[MAX_PATH];
@@ -244,17 +245,21 @@ static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, D
     return r;
 }
 
-static bool RightGame() { // the addresses fit one build of one program; everything else that loads this DLL
-                          // (multiplayer) runs as without it
+// The addresses fit one build of one program, Steam's or the disc's: the same code, another header. Everything else
+// that loads this DLL (multiplayer) runs as without it.
+static bool RightGame() {
     u32 m = (u32)GetModuleHandleA(0), h = m + G(u32, m + 0x3c);
     if (G(u32, h + 8) == 0x442ca3f7) return true;
+    if (m == 0x400000 && G(u32, h + 0x50) > 0x169000 &&
+        CoopSha256Hex((void*)0x402000, 0x167000) == "3fae47e46dac9aaa515d68d58489338ebe43b65d2bff4ac047307e66c23fa680")
+        return true;
     char p[MAX_PATH];
     GetModuleFileNameA(0, p, MAX_PATH);
     if (strstr(p, "CoD2SP_s")) {
         Log("another version of the game, %x", G(u32, h + 8));
-        MessageBoxA(0,
-                    "The co-op mod needs the current Steam version of Call of Duty 2. The game starts without co-op.",
-                    "Co-op mod", MB_ICONWARNING);
+        MessageBoxA(
+            0, "This CoD2SP_s.exe is not the version 1.3 the co-op mod is made for. The game starts without co-op.",
+            "Co-op mod", MB_ICONWARNING);
     }
     return false;
 }

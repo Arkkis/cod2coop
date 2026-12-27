@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The mod also works with a disc version of the game, 1.3, when its program holds the same code as Steam's.
+
 ## 0.1.1
 
 - The game looks for a newer version of the mod when it starts, shows what is new and installs it if you say so. The Co-op page can turn this off. From 0.1.0 you still update by hand, once.
