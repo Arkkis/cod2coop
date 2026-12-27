@@ -12,8 +12,11 @@ static std::string g_film;
 static DWORD g_filmOn;
 static bool g_drop;         // the playback of the link before still has to end
 static const int SPARE = 5; // milliseconds a frame should lie ready before it is needed
-// the least time one did, this second and the one before
-static int g_spare[2] = {9999, 9999};
+// the least time one did, in this second and in those before
+static const int SECONDS = 30;
+static int g_spare[SECONDS + 1]; // starts at 0: nothing to give back yet
+static int g_look = 2; // how many seconds back count. An uneven line that stops again and again keeps its spare time
+static DWORD g_stallAt;
 static int g_owe; // how far the guest's clock has to go back
 
 // A mission starts: the slow motion of the failed one before it is over, also on the guest.
@@ -203,7 +206,9 @@ bool CoopRead(void* p, int n, int h, int* got) {
         if (waited && g_connState == 4) {
             g_owe += (int)((GetTickCount() - t0) * Slow()) + SPARE;
             if (g_owe > 60) g_owe = 60;
-            g_spare[0] = g_spare[1] = SPARE;
+            for (int& s : g_spare) s = SPARE;
+            if (GetTickCount() - g_stallAt > 1000) g_look = std::min(g_look * 2, SECONDS);
+            g_stallAt = GetTickCount();
         }
         if (shown && shown % 100 == 0 && at == 0)
             Log("shown %u snapshots, %u skipped, waited for the host %u times", shown, skipped, waits);
@@ -228,11 +233,12 @@ static void Pace() {
     }
     if (now - since > 1000) {
         since = now;
-        int spare = std::min(g_spare[0], g_spare[1]);
+        if (now - g_stallAt > SECONDS * 1000) g_look = 2;
+        int spare = *std::min_element(g_spare, g_spare + g_look);
         ahead = spare < 9999 && spare > SPARE ? (spare - SPARE + 1) / 2 : 0;
         for (int& s : g_spare)
             if (s < 9999) s -= ahead;
-        g_spare[1] = g_spare[0];
+        memmove(g_spare + 1, g_spare, SECONDS * sizeof *g_spare);
         g_spare[0] = 9999;
     }
     if (ahead > 0 && g_connState == 4) {
@@ -295,14 +301,39 @@ static void Begin() {
     }
 }
 
+static u8* Command(u32 n) {
+    return (u8*)0x621590 + (n & 63) * INPUTSZ;
+}
+
+// A fast PC makes a command every few milliseconds, but the game foresees the guest's own steps from its last 64 only,
+// and few fit in a packet. Commands that differ in time and view alone become one of 16 ms; it is sent once it is whole.
+static const int STEP = 16;
+static bool g_openCmd;
+
+static void hCommand() {
+    static DWORD began;
+    ((void (*)())0x409e50)();
+    u32& n = G(u32, 0x622190);
+    u8 *c = Command(n), *o = Command(n - 1);
+    // 12: the view, 28: the gun's sway
+    if (g_openCmd && !memcmp(c + 4, o + 4, 8) && !memcmp(c + 24, o + 24, 4) && !memcmp(c + 36, o + 36, INPUTSZ - 36)) {
+        memcpy(o, c, INPUTSZ);
+        n--;
+    } else
+        began = GetTickCount();
+    int took = *(int*)Command(n) - *(int*)Command(n - 1);
+    // at the start of a mission the game's time crawls
+    g_openCmd = took >= 0 && took < STEP && GetTickCount() - began < (DWORD)STEP;
+}
+
 static void SendInputs() {
     static u32 sent;
-    u32 now = G(u32, 0x622190);
+    u32 now = G(u32, 0x622190) - g_openCmd;
     if (now - sent > 32) sent = now;
     while (sent != now) {
         sent++;
         u8 c[INPUTSZ];
-        memcpy(c, (u8*)0x621590 + (sent & 63) * INPUTSZ, INPUTSZ);
+        memcpy(c, Command(sent), INPUTSZ);
         if (CoopKey()) *(u32*)(c + 4) |= KEYBIT;
         NetSendInput(c);
     }
@@ -375,6 +406,7 @@ static void __cdecl hPredict() {
     u32 snap = G(u32, 0xf5bd28);
     if (g_demoPlaying && snap)
         G(u32, 0xf5bd08) = G(int, snap + 8 + 0x108) <= 1; // a downed player only follows the host
+    if (g_demoPlaying && snap) LogState(G(int, snap + 4), snap + 8);
     ((void(__cdecl*)())0x4b9cf0)();
     float* e = (float*)0xf7908c;
     // a small correction of the place fades out. A big one, as after a load, would put the eye outside the world
@@ -388,14 +420,38 @@ static void __cdecl hTrees() {
     ((void(__cdecl*)())0x4079a0)();
 }
 
+// A sound the mission plays in player 2's ears, sent while their level still loads: they have no place to hear it from yet,
+// and the game crashed.
+extern "C" void EarlySound();
+__asm__(".globl _EarlySound\n_EarlySound:\n pushl %ecx\n movl 0xf5bd28,%eax\n testl %eax,%eax\n jz 1f\n"
+        " pushl $0x4a3446\n ret\n1: popl %ecx\n ret");
+
+static void hHostOnly() {
+    Log("only the host can load or restart");
+    if (g_connState != 4 || !G(u32, 0xf5bd28)) return; // no picture yet, nowhere to write
+    u32 r = 0;
+    __asm__ volatile("pushl %1\n movl $0x4a2730,%%ecx\n call *%%ecx\n addl $4,%%esp"
+                     : "+a"(r)
+                     : "d"("Only the host can do this.")
+                     : "ecx", "memory", "cc");
+}
+
 void HookPlayback() {
     static u32 zero = 0;
     HookCall(0x40872c, (void*)hSpawnMap);
     HookCall(0x408414, (void*)hDemoOver);
     Imm(0x407da8, 0x4079a0 - 0x407dac, (u32)hTrees - 0x407dac);
     Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
-    for (u32 c : {0x446f20, 0x446f60, 0x446fa0, 0x446fb0, 0x447190, 0x446a90})
-        Poke(c, "\xc3", 1); // restart, load, next mission: only the host does these
+    // restart, load, next mission: only the host does these
+    for (u32 c : {0x446fa0, 0x446a90}) Poke(c, "\xc3", 1);
+    for (u32 c : {0x446f20, 0x446f60, 0x446fb0, 0x447190}) {
+        u8 j[5] = {0xe9};
+        *(u32*)(j + 1) = (u32)hHostOnly - (c + 5);
+        Poke(c, j, 5);
+    }
+    HookCall(0x4b0232, (void*)hCommand);
+    HookCall(0x4a6808, (void*)EarlySound);
+    HookCall(0x4a6811, (void*)EarlySound);
     HookCall(0x40f94c, (void*)DrawEntry);
     HookCall(0x40fe9b, (void*)DrawEntry);
     HookCall(0x4ba213, (void*)hPredict);

@@ -1,7 +1,8 @@
 // tests/frametest <frames.bin>: frames recorded with COOP_DUMP through the packer, against the frame 1, 3 and 8 back,
-// compared byte for byte.
-#include "../src/net.h"
+// compared byte for byte. Damaged frames, packed and unpacked ones, must only fail: build with -fsanitize=address.
+#include "../src/frame.cpp"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <deque>
 
@@ -21,7 +22,46 @@ static bool Same(const Frame& a, const Frame& b) {
     return x == y;
 }
 
+// Damage behind the packing, where nothing but the reader's own checks finds it.
+static void Damaged(const Bytes& packed, const Frame* o, int back) {
+    Bytes raw;
+    Inflate(packed, Dict(o), raw);
+    for (int i = 0; i < 40 && !raw.empty(); i++) {
+        Bytes x = raw;
+        for (int m = 1 + rand() % 4; m--;) {
+            size_t at = rand() % x.size();
+            switch (rand() % 4) {
+            case 0: x[at] = rand(); break;
+            case 1: x[at] ^= 1 << rand() % 8; break;
+            case 2: // the largest number there is
+                for (int j = 0; j < 5 && at + j < x.size(); j++) x[at + j] = j < 4 ? 255 : 15;
+                break;
+            default: x.resize(at + 1);
+            }
+        }
+        Frame t;
+        if (!FrameUnpack(Deflate(x, Dict(o)), o, back, t)) continue;
+        Bytes d;
+        FrameToDemo(t, 1, d);
+    }
+}
+
+// Two clocks whose places add up to more than 32 bits hold.
+static bool Overflow() {
+    Bytes b;
+    AddV(b, 2);
+    AddV(b, 40);
+    AddV(b, 0xfffffff0u - 40);
+    Rd r(b);
+    std::vector<u16> clocks;
+    return !TakeClocks(r, 64, clocks);
+}
+
 int main(int c, char** v) {
+    if (!Overflow()) {
+        puts("a clock outside its tree was taken");
+        return 1;
+    }
     FILE* f = c > 1 ? fopen(v[1], "rb") : 0;
     if (!f) {
         puts("usage: frametest frames.bin");
@@ -74,7 +114,8 @@ int main(int c, char** v) {
                     x[q] ^= 0x55;
                     Frame t;
                     FrameUnpack(x, o, back[i], t);
-                } // damaged input must only fail
+                }
+            if (n % 10 == 0) Damaged(p, o, back[i]);
             old.push_back(s);
             if (old.size() > 8) old.pop_front();
         }

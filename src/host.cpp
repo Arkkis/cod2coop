@@ -250,6 +250,8 @@ extern "C" void __cdecl SnapHook(u32 cl) {
         g_cap.clear();
     }
     if (Snapshot2()) NetSendFrame(g_frame);
+    LogState(g_time, SVCL(1) + 0x2444);
+    if (f % 100 == 0) LogTables();
 }
 
 extern "C" void SnapEntry(); // edi = client_t

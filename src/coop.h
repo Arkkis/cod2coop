@@ -46,6 +46,7 @@ extern int g_red, g_redEnd;
 void Tell(const char* s); // a server command for the guest
 void TellSound(const char* alias); // only the guest hears it
 void Say(const char* s);  // a message on both screens
+extern int g_upAt; // when player 1 last got up
 void Up(int n, int health);
 // instead of the game's death
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
@@ -125,6 +126,8 @@ void TakeValue(const Bytes& b);
 void SendValue(const char* name, const std::string& value); // to the guest
 void Values(bool link); // link: a new one has begun
 void KeepTexts(); // host: the header is about to be written
-void NewTexts();  // guest: a header has come
+void NewTexts();
+void LogState(int time, u32 ps);
+void LogTables();  // guest: a header has come
 void LateTexts(); // guest: the level is ready
 void HookSettings();

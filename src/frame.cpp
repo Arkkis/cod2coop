@@ -484,7 +484,7 @@ static bool TakeClocks(Rd& r, size_t size, std::vector<u16>& clocks) {
     clocks.clear();
     while (n--) {
         at += r.V();
-        if (r.bad || at + 8 > size) return false;
+        if (r.bad || at > size || size - at < 8) return false;
         clocks.push_back(at);
     }
     return true;

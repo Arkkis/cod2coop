@@ -8,7 +8,7 @@ Both players unpack `cod2coop.zip` (`tools/package.sh` makes it) and run the ins
 - Windows: `install.bat` (`uninstall.bat` removes the mod)
 - Linux, Steam Proton: `bash install.sh` (`bash install.sh --uninstall`). No launch option is needed.
 
-It finds the game through Steam's library list and puts one file, `d3d9.dll`, beside the game. Another mod's `d3d9.dll` is kept and put back.
+It finds the game through Steam's library list, checks that it is the version the mod is made for, and puts one file, `d3d9.dll`, beside the game. Another mod's `d3d9.dll` is kept and put back.
 
 ## Play
 1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (it is also in `coop-invite.txt` beside the game).
@@ -25,7 +25,8 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 - A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
-- A checkpoint made without co-op has no second player in it: the host's mission then starts from its beginning.
+- Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.
+- Only the host can restart the mission or load a save; the friend's game says so.
 - Both need the same version of the mod; the Co-op page says so if they differ.
 - To play alone again, restart the game.
 
@@ -56,8 +57,9 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
 - `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/report.cpp`: crash and freeze reports. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
 
 ## Test
-- `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission.
-- `COOP_SIMLAG=ms[,jitter]`, `COOP_SIMLOSS=percent`, `COOP_SIMRATE=bytes per second`: a bad line, set for each side.
-- `tests/frametest.cpp`: the frame packer on frames recorded with `COOP_DUMP=file`.
+- `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission. Ends with PASS, or FAIL and why (`tools/check.py`): a crash, a short run, a lost link, or a guest
+  whose place, health, weapon or objectives differ from the host's.
+- `COOP_SIMLAG=ms[,jitter]`, `COOP_SIMLOSS=percent`, `COOP_SIMRATE=bytes per second`, `COOP_SIMSTALL=every,length` in ms: a bad line, set for each side.
+- `tests/frametest.cpp`: the frame packer on frames recorded with `COOP_DUMP=file`, also damaged ones.
 
 MIT licence. zlib (`third_party/zlib`) has its own. No game files are included.

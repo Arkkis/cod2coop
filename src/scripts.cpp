@@ -514,8 +514,28 @@ static void __cdecl hBusy(u32 ref) {
     if (busy) Yes();
 }
 
+// Some scripts hurt the player again and again until they are dead. Here they are only down, and would be down again as
+// soon as they are up. Du Hoc's scripts ask isalive: whoever is down is dead to them, and they stop. Decoytown's looks at
+// the health and never stops: it hits again only when player 1 has had time to walk back, and goes over the edge anew.
+static int g_edgeAt; // when player 1 last touched the edge
+static Method oAlive;
+
+static void __cdecl hAlive(u32 ref) {
+    u32 arg = g_argTop;
+    bool down = G(int, 0xa0189c) && G(u32, arg + 4) == 1 && !PlayerOf(G(u32, arg)) && g_down[0] &&
+                !strcmp(MapName(), "duhoc_assault");
+    oAlive(ref);
+    if (down) G(int, g_argTop) = 0;
+}
+
+static bool Spared() {
+    return g_joined && g_upAt && g_time >= g_upAt && (g_time - g_upAt < 8000 || abs(g_time - g_edgeAt) > 300) &&
+           !strcmp(MapName(), "decoytown");
+}
+
 // The script hurts the player its last test was about.
 static void __cdecl hDamage(u32 ref) {
+    if (!ref && Spared()) return;
     if (ref || !Second() || !g_meant || g_meantAt != g_time || Where() - g_meantIn > 400) {
         oDamage(ref);
         return;
@@ -670,6 +690,7 @@ static void __cdecl hTouch(u32 trig, u32 who, u32 extra) {
         for (const char* t : {"playerKillTrigger", "cliff_fall_killplayer", "perimeter"})
             if (!_stricmp(n, t)) return;
     }
+    if (who == E0 && !strcmp(Str(TargetName(trig)), "perimeter")) g_edgeAt = g_time;
     if (who == E0 || who == E1) TouchPlace(trig, who == E1);
     oTouch[N](trig, who, extra);
 }
@@ -719,6 +740,7 @@ void HookScripts() {
     Script(0x570adc, "isfiring", (void*)hBusy<1>, &oBusy[1]);
     Script(0x570ae8, "ismeleeing", (void*)hBusy<2>, &oBusy[2]);
     Script(0x56f120, "dodamage", (void*)hDamage, &oDamage);
+    Script(0x5a5d40, "isalive", (void*)hAlive, &oAlive);
     Script(0x570ce4, "cansee", (void*)hSee, &oSee);
     Script(0x570ed0, "setgoalentity", (void*)hGoal, &oGoal);
     Script(0x56f378, "shellshock", (void*)hShock, &oShock);

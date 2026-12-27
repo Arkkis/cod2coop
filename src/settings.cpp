@@ -129,6 +129,35 @@ static void SendTexts() {
     }
 }
 
+// Once a second, both games: what player 2 has at that time of the mission. tools/pair.sh compares the two logs.
+void LogState(int time, u32 ps) {
+    static int last;
+    if (time == last || time % 1000 >= 50) return;
+    last = time;
+    u32 h = 2166136261u;
+    for (int i = 0; i < TEXTS; i++)
+        if (!Own(i) && i != 1) // 1: each game's own settings
+            for (const char* s = Str(g_guest ? G(u16, 0x6204f0 + i * 2) : ConfigStr(i)); *s; s++)
+                h = (h ^ (u8)*s ^ i) * 16777619u;
+    const float* o = PsOrigin(ps);
+    Log("state %d: at %.0f %.0f %.0f health %d weapon %d texts %08x", time, o[0], o[1], o[2], G(int, ps + 0x108),
+        PsWeapon(ps), h);
+}
+
+// Host: how full the game's tables are. It ends the mission when one is.
+void LogTables() {
+    static int most[3];
+    int now[3] = {g_entities, 0, 0};
+    for (int i = 0; i < TEXTS; i++) now[1] += *Str(ConfigStr(i)) != 0;
+    for (int i = 0; i < 32; i++) now[2] += G(u32, 0x1c60f60 + i * 4) != 0;
+    bool more = false;
+    for (int i = 0; i < 3; i++)
+        if (now[i] > most[i] + (i < 2 ? 15 : 3)) more = true;
+    if (!more) return;
+    memcpy(most, now, sizeof most);
+    Log("tables: %d of 2046 entities, %d of %d texts, %d of 32 dropped weapons", now[0], now[1], TEXTS, now[2]);
+}
+
 void NewTexts() {
     g_late.clear();
     g_starting = true;

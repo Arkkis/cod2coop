@@ -17,6 +17,9 @@ if [ -n "$un" ]; then
 	rm "$dll" || fail; [ -f "$old" ] && { mv "$old" "$dll" || fail; }
 	echo "Co-op mod removed from $game"; exit 0
 fi
+# the mod works with one build of the game only: the one with this time in its header
+exe="$game/CoD2SP_s.exe"; pe=$(od -An -tu4 -j60 -N4 "$exe" | tr -d ' ')
+[ "$(od -An -tx4 -j$((pe + 8)) -N4 "$exe" | tr -d ' ')" = 442ca3f7 ] || { echo "This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: the Steam version 1.3. Nothing was changed."; exit 1; }
 [ -f "$here/d3d9.dll" ] || { echo "d3d9.dll is missing beside this script."; exit 1; }
 if [ -f "$dll" ] && ! ours "$dll"; then # another mod's file: kept, and put back by --uninstall
 	[ -e "$old" ] && { echo "$dll belongs to another mod and $old exists already. Nothing was changed."; exit 1; }

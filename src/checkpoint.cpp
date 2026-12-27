@@ -222,7 +222,32 @@ void Join(bool all) {
     g_first = 60;
 }
 
+// The host's co-op saves have their own folder in the profile, and their own "last save": what the host has saved when
+// playing alone stays as it is. The folder's name is as long as the game's own: the game has room for 64 letters.
+static void OwnSaves() {
+    static const char kName[] = "sv_lastCoopSave", kDir[] = "coop", kAny[] = "coop/%s", kSvg[] = "coop/%s.svg",
+                      kJpg[] = "coop/%s.jpg", kWrite[] = "coop\\%s.svg", kShot[] = "screenshotJPEG savegame coop/%s";
+    Imm(0x44706d, 0x579638, (u32)kAny);
+    Imm(0x4c497a, 0x579638, (u32)kAny);
+    Imm(0x4c49b5, 0x579640, (u32)kDir);
+    Imm(0x4c43d8, 0x5812ec, (u32)kSvg);
+    Imm(0x4c44ef, 0x5812ec, (u32)kSvg);
+    Imm(0x4c4413, 0x5812c4, (u32)kJpg);
+    Imm(0x4e035d, 0x5837c8, (u32)kWrite);
+    Imm(0x4e051b, 0x5837a8, (u32)kShot);
+    for (u32 a : {0x449d5e, 0x449d84, 0x4c8f27}) Imm(a, 0x5799d4, (u32)kName);
+    if (!G(u32, 0x8254a4)) return; // the game has yet to make its settings, and makes this one then
+    u32 v = Dvar(kName);
+    if (v)
+        ((u32(__cdecl*)(u32, const char*, int, int, const char*, int, int))0x431bf0)(v, kName, 7, 0x1001, "", 0, 0);
+    else
+        v = ((u32(__cdecl*)(const char*, int, int, const char*, int, int))0x431d00)(kName, 7, 0x1001, "", 0, 0);
+    G(u32, 0x8254a4) = v;
+    Log("last co-op save: %s", G(char*, v + 8));
+}
+
 void HookCheckpoints() {
+    OwnSaves();
     HookCall(0x4e40a9, (void*)KeepEntry);
     HookCall(0x4da55a, (void*)LoadEntry);
     HookCall(0x518f68, (void*)CoverEntry);

@@ -160,7 +160,7 @@ void NetSendInput(const u8* c) {
     std::lock_guard<std::mutex> l(g_mx);
     if (!NetUp()) return;
     g_mine.push_back({++g_mineN, Bytes(c, c + INPUTSZ)});
-    if (g_mine.size() > 16) g_mine.pop_front();
+    if (g_mine.size() > 28) g_mine.pop_front(); // as many as fit in a packet
 }
 
 bool NetNextInput(u8* c) {

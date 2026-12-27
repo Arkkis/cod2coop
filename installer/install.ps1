@@ -19,6 +19,9 @@ try {
 		[IO.File]::Delete($dll); if ([IO.File]::Exists($old)) { [IO.File]::Move($old, $dll) }
 		Write-Host "Co-op mod removed from $Game"; exit 0
 	}
+	# the mod works with one build of the game only: the one with this time in its header
+	$exe = [IO.File]::ReadAllBytes((In-Folder 'CoD2SP_s.exe')); $pe = [BitConverter]::ToInt32($exe, 60)
+	if ([BitConverter]::ToUInt32($exe, $pe + 8) -ne 0x442ca3f7) { Write-Host 'This is another version of Call of Duty 2 (CoD2SP_s.exe) than the one the co-op mod is made for: the Steam version 1.3. Nothing was changed.'; exit 1 }
 	if (-not [IO.File]::Exists($new)) { Write-Host 'd3d9.dll is missing beside this script. Unpack the whole zip first.'; exit 1 }
 	if ([IO.File]::Exists($dll) -and -not (Ours $dll)) { # another mod's file: kept, and put back by -Uninstall
 		if ([IO.File]::Exists($old)) { Write-Host "$dll belongs to another mod and $old exists already. Nothing was changed."; exit 1 }

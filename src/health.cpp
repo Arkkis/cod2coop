@@ -6,6 +6,7 @@
 #include <algorithm>
 
 bool g_down[2];
+int g_upAt;
 static int g_help[2], g_lain[2]; // ms: helped, and down
 static int g_bleedout;           // ms until a downed player gets up without help; 0: never
 int g_maxHealth[2];
@@ -31,6 +32,7 @@ void Say(const char* s) {
 void Up(int n, int health) {
     u32 e = Ent(n);
     g_down[n] = false;
+    if (!n) g_upAt = g_time;
     g_help[n] = g_lain[n] = 0;
     Flags(e) &= ~0x25u;
     Health(e) = health;
