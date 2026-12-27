@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.3
+
 - The invite code is new each time the host starts the game, and old codes stop working. After a restart of the host's game the friend needs the new code. The old key file `coop-host.key` is removed.
 - Helping a downed player up works from a little further away, a short break no longer starts it over, and a line on the screen tells when it has begun.
 - Beside a downed player, or looking at them, the screen names the key that helps them up.
