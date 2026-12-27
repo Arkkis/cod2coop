@@ -133,10 +133,10 @@ void TellSound(const char* alias) {
 // The guest breathes: they hear it themselves, the host hears it from where they are.
 static void Sound(const char* alias) {
     TellSound(alias);
-    u32 a = (u32)alias, f = 0x4a34a0;
-    __asm__ volatile("pushl %%ebx\n movl $1,%%ebx\n call *%1\n popl %%ebx"
+    u32 a = (u32)alias, f = 0x4a3610, at = 0xf7ec40 + 0x184; // where the host's game draws them
+    __asm__ volatile("pushl %2\n pushl $1\n call *%1\n addl $8,%%esp"
                      : "+a"(a), "+D"(f)
-                     :
+                     : "S"(at)
                      : "ecx", "edx", "memory", "cc");
 }
 
