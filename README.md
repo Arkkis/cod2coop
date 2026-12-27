@@ -18,7 +18,7 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 - A downed player gets up when the other holds USE beside them for three seconds. Left alone, they are back after 45 seconds (the host can change this): player 2 beside player 1,
   player 1 where they lie. When both are down, the last checkpoint loads.
 - The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
-- A checkpoint waits while the players are far apart. After ten seconds player 2 is brought to player 1, and the game saves.
+- A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
 - A checkpoint made without co-op has no second player in it: the host's mission then starts from its beginning.

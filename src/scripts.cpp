@@ -313,27 +313,11 @@ static void __cdecl hUse(u32 ref) {
     if (second) Yes();
 }
 
-static bool TooFar() {
-    return Apart(Origin(E0), Origin(E1)) > 2000.f * 2000.f;
-}
-
-// A checkpoint has waited for player 2 for ten seconds: they are brought to the host.
-static void Fetch() {
-    static int since, asked;
-    int now = g_time;
-    if (now < asked || now - asked > 2000) since = now;
-    asked = now;
-    if (now - since < 10000) return;
-    since = now;
-    if (Bring()) Say("The checkpoint was waiting: player 2 is back beside player 1.");
-}
-
-// Only checkpoints ask this: they wait until both players are ready and together.
+// Only checkpoints ask this: they wait until both players are ready. Each player's own place is saved with it, so they
+// may be far apart.
 template <int I>
 static void __cdecl hBusy(u32 ref) {
-    bool down = g_down[0] || g_down[1], apart = !ref && g_joined && TooFar();
-    if (apart && !down) Fetch();
-    bool busy = apart || (!ref && g_joined && (down || First(oBusy[I], 1)));
+    bool busy = !ref && g_joined && (g_down[0] || g_down[1] || First(oBusy[I], 1));
     oBusy[I](ref);
     if (busy) Yes();
 }

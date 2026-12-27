@@ -315,6 +315,20 @@ void GuestLink() {
     g_drop = g_demoPlaying;
 }
 
+// Notices such as new objectives are typed out one after the other. A stream's header turns "none is being typed" into
+// the last line of the window: every later notice would wait for that empty line.
+static void Notices() {
+    u32 windows = G(u32, 0x5cc2b0);
+    if (!windows) return;
+    for (u32 at : {0, 0x6a0, 0xd40}) {
+        u32 w = windows + at, lines = G(u32, w);
+        int &typed = G(int, w + 0x24), n = G(int, w + 0x10);
+        if (!lines || typed < 0) continue;
+        u32 line = lines + typed * 0xac;
+        if (typed >= n || G(int, line) == -1 || (G(u32, line + 0xa8) & 3) != 1) typed = -1;
+    }
+}
+
 void GuestFrame() {
     if (!g_demoPlaying) g_drop = false;
     if (g_quick == 1) Quick();
@@ -322,6 +336,7 @@ void GuestFrame() {
     Pace();
     PlayAgain();
     Begin();
+    Notices();
     if (NetUp()) SendInputs();
 }
 
