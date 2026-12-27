@@ -264,12 +264,16 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT v) {
     static bool right;
     if (!real) {
         char p[MAX_PATH];
+        UpdateWaitForOld();
         OpenLog();
         GetSystemDirectoryA(p, MAX_PATH);
         strcat(p, "\\d3d9.dll");
         real = (IDirect3D9 * (WINAPI*)(UINT)) GetProcAddress(LoadLibraryA(p), "Direct3DCreate9");
         Log("real d3d9 %p", real);
-        if (real && (right = RightGame())) EngineInit(g_logName);
+        if (real && (right = RightGame())) {
+            UpdateCheck();
+            EngineInit(g_logName);
+        }
     }
     IDirect3D9* d = real ? real(v) : 0;
     if (d && right) VPatch(*(void***)d, 16, (void*)hCreateDev, (void**)&oCreateDev);

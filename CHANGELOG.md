@@ -4,6 +4,10 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.1
+
+- The game looks for a newer version of the mod when it starts, shows what is new and installs it if you say so. The Co-op page can turn this off. From 0.1.0 you still update by hand, once.
+
 ## 0.1.0
 
 The first release: the whole Call of Duty 2 campaign for two players.

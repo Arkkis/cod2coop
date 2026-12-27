@@ -12,6 +12,8 @@ Both players download `cod2coop.zip` of the same version from the Releases page,
 
 It finds the game through Steam's library list, checks that it is the version the mod is made for, and puts one file, `d3d9.dll`, beside the game. Another mod's `d3d9.dll` is kept and put back.
 
+From 0.1.1 on the mod updates itself: when the game starts and a newer version is out, a window shows what is new, with **Install**, **Not now** and **Skip this version**. Both players should install it.
+
 The files are not signed, so Windows may warn ("Windows protected your PC": **More info**, **Run anyway**), and an antivirus program may complain about a
 `d3d9.dll` that loads into a game. If you would rather not trust the download, build it yourself (below).
 
@@ -48,7 +50,10 @@ Play only with people you trust. Your game reads the other game's messages with 
 Invite codes go through a server of the mod's author, `crash.arkkis.com`. It gets the host's public address and port (they are the code), and the friend's when they join, so that the two games find each other.
 It keeps them in memory only: a code for 5 minutes after the host last renewed it, a friend's address for 2 minutes.
 
-Reports go to the same server, and only when you press **Send**. They are kept until the author deletes them, without the sender's address. A report holds the log, the versions of the game, the mod and Windows, the names of other mods, and your note.
+When the game starts it asks GitHub for the list of the mod's releases, so GitHub sees your address, as when you open its page. **At the start, look for a newer version** on the Co-op page turns that off.
+An update is downloaded from GitHub only when you press **Install**, and is used only if it matches the release's checksum.
+
+Reports go to the same server as the invite codes, and only when you press **Send**. They are kept until the author deletes them, without the sender's address. A report holds the log, the versions of the game, the mod and Windows, the names of other mods, and your note.
 User and computer names, network addresses, mail addresses and links are taken out first; the window shows exactly what is sent.
 
 ## Troubleshooting
@@ -57,7 +62,7 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
   `CoD2SP_s.exe`, not for the multiplayer game or a disc version.
 - **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router (only with the invite code on), or use a VPN such as Tailscale or ZeroTier.
 - **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
-- **The page says that the versions differ**: install the same `cod2coop.zip` on both PCs.
+- **The page says that the versions differ**: the one with the older version restarts the game and presses **Install**, or both install the same `cod2coop.zip`.
 - **The game crashed or froze**: a window asks whether to send a report, once the game has ended. `coop-crash-report.txt` keeps a copy; `coop-crash.txt` or `coop-freeze.txt` says where it happened.
   If you send logs by hand (`coop.log`, `coop-net.log`, `coop.prev.log` from the game before), names and addresses are still in them.
 

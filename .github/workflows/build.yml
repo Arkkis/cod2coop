@@ -53,19 +53,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(tr -d ' \r\n' < VERSION)
-          ( cd build && sha256sum cod2coop.zip ) > SHA256SUMS
+          ( cd build && sha256sum cod2coop.zip d3d9.dll ) > SHA256SUMS # d3d9.dll by itself: what src/update.cpp installs
           released=$(gh release view "v$v" --json tagName --jq .tagName 2>/dev/null || true)
           if [ -z "${COOP_VERSION_SUFFIX:-}" ]; then
             [ -z "$released" ] || { echo "v$v is already released"; exit 0; }
             awk -v v="$v" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
-            gh release create "v$v" build/cod2coop.zip SHA256SUMS --title "Call of Duty 2 co-op $v" --notes-file notes.md --target "$GITHUB_SHA" --latest
+            gh release create "v$v" build/cod2coop.zip build/d3d9.dll SHA256SUMS --title "Call of Duty 2 co-op $v" --notes-file notes.md --target "$GITHUB_SHA" --latest
           elif [ -n "$released" ]; then
             echo "::warning file=VERSION::v$v is already released: bump VERSION, a dev build of it would sort below the release"
           else
             t="v$v$COOP_VERSION_SUFFIX"
             { echo "Development build of $v (commit ${GITHUB_SHA::7}), not a release. Changes since the last release:"; echo
               awk '/^## /{on = ($2 == "Unreleased"); next} on' CHANGELOG.md; } > notes.md
-            gh release create "$t" build/cod2coop.zip SHA256SUMS --prerelease --title "Call of Duty 2 co-op ${t#v}" --notes-file notes.md --target "$GITHUB_SHA"
+            gh release create "$t" build/cod2coop.zip build/d3d9.dll SHA256SUMS --prerelease --title "Call of Duty 2 co-op ${t#v}" --notes-file notes.md --target "$GITHUB_SHA"
             gh release list --limit 100 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName' \
               | grep -e '-dev\.' | grep -vx "$t" | while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
           fi

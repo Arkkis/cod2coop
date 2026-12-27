@@ -61,6 +61,7 @@ static const char kPage[] =
     SETTING("loadkey", "Key to load the last save:", 216, SHOW("\"none\";\"host\""))
     SETTING("borderless", "Window without a frame:", 234, "")
     SETTING("report", "After a crash, ask to send a report:", 252, "")
+    SETTING("update", "At the start, look for a newer version:", 270, SHOW("\"none\""))
     LINE("dvar \"coop_notice\"", 290, .2, "")
     BUTTON("bug", "Report bug", 60, 314, "", "setdvar coop_do bug;")
     BUTTON("close", "Close", 190, 314, "", "close coop_popmenu;")

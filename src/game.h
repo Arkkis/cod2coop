@@ -21,6 +21,10 @@ void ReportLine(const char* s); // of the log
 void ReportBeat();              // the game is alive
 void ReportFatal(const char* text);
 
+// ---- update.cpp: a newer release of the mod, offered at the start
+void UpdateWaitForOld();
+void UpdateCheck();
+
 // ---- engine.cpp
 typedef int(__cdecl* FileIO)(void*, int, int);
 void EngineInit(const char* log);
