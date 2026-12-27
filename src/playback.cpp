@@ -115,12 +115,22 @@ static void Clock() {
     }
 }
 
+// The host's film name becomes part of a console command: only a plain name may, anything else counts as no film.
+static void TakeFilm(const Bytes& d) {
+    g_film.assign((const char*)d.data(), d.size());
+    if (g_film.size() >= 64 ||
+        g_film.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != g_film.npos) {
+        g_film.clear();
+        Log("the host's film name is not a plain name");
+    }
+    g_again = true;
+}
+
 // A film, the end of the mission or a new mission: the playback has to stop here.
 static bool Ends(NetRec& r) {
     if (r.type == 'H') NewTexts();
     if (r.type == 'M') {
-        g_film.assign((char*)r.d.data(), r.d.size());
-        g_again = true;
+        TakeFilm(r.d);
         Log("film %s", g_film.c_str());
         return true;
     }
@@ -284,10 +294,7 @@ static void Begin() {
         char c;
         while ((c = NetHead()) && c != 'H' && c != 'M')
             if (NetNextRec(r, none) && r.type == 'V') TakeValue(r.d);
-        if (c == 'M' && NetNextRec(r, none)) {
-            g_film.assign((char*)r.d.data(), r.d.size());
-            g_again = true;
-        }
+        if (c == 'M' && NetNextRec(r, none)) TakeFilm(r.d);
         if (c == 'H') {
             tried = GetTickCount();
             FullSpeed();
