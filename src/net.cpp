@@ -6,6 +6,7 @@
 #include "../core/shared/coopupnp.h"
 #include "../core/shared/coop_update.h"
 #include "net.h"
+#include "../build/version.h" // made by build.sh from VERSION
 #include <stdio.h>
 #include "../third_party/zlib/zlib.h"
 #include <string.h>
@@ -16,6 +17,8 @@
 #include <thread>
 #include <atomic>
 #include <algorithm>
+#include <ctype.h>
+#include <stddef.h>
 extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);
 void Log(const char* f, ...);
 
@@ -35,6 +38,7 @@ struct Head {
 struct Hello {
     Head h;
     u32 proto, id, tagLo, tagHi;
+    char version[24]; // of the mod, for the players only; may be missing
 };
 
 #pragma pack(pop)
@@ -302,6 +306,7 @@ static Hello MyHello(int kind) {
     h.id = g_myId;
     h.tagLo = (u32)g_tag;
     h.tagHi = (u32)(g_tag >> 32);
+    snprintf(h.version, sizeof h.version, "%s", MOD_VERSION);
     return h;
 }
 
@@ -774,6 +779,19 @@ static void NewId() {
     while (!g_myId || g_myId == was) CoopRandom(&g_myId, 4);
 }
 
+// Two versions of the mod that understand each other may still play differently: the players should know.
+static void Connected(const Hello& e) {
+    std::string theirs(e.version, strnlen(e.version, sizeof e.version));
+    // it comes from the network and goes into a line of the menu
+    for (char c : theirs)
+        if (!isalnum((u8)c) && c != '.' && c != '-') return Status("Connected.");
+    if (theirs == MOD_VERSION) return Status("Connected.");
+    char text[160];
+    snprintf(text, sizeof text, "Connected. You have version %s, the other player %s.", MOD_VERSION,
+             theirs.empty() ? "an older one" : theirs.c_str());
+    Status(text);
+}
+
 // A greeting from the other side. A host answers another version too, so that both players can read why it does not
 // work.
 static void Greeted(const Hello& e, const sockaddr_in& from, u32 now, bool& other) {
@@ -784,7 +802,7 @@ static void Greeted(const Hello& e, const sockaddr_in& from, u32 now, bool& othe
     if (same && !g_linked) {
         g_isHost ? MakeSeals(g_myId, e.id) : MakeSeals(e.id, g_myId);
         LinkUp(from, conn, now);
-        Status("Connected.");
+        Connected(e);
     }
     if (g_isHost) {
         if (!same) AdoptPeer(from);
@@ -891,9 +909,9 @@ static void Run() {
             memcpy(&h, b, sizeof h);
             if (h.magic != MAGIC) continue;
             if (h.kind == HELLO || h.kind == WELCOME) {
-                Hello e;
-                if (n < (int)sizeof e) continue;
-                memcpy(&e, b, sizeof e);
+                Hello e = {};
+                if (n < (int)offsetof(Hello, version)) continue;
+                memcpy(&e, b, std::min(n, (int)sizeof e));
                 Greeted(e, from, now, other);
                 continue;
             }
