@@ -30,7 +30,7 @@ itemDef { name coop text "Co-op" type ITEM_TYPE_BUTTON style WINDOW_STYLE_EMPTY 
     "280 " #y " 50 18\ntextalign 0 textalignx 4 textaligny 14 forecolor UI_BUTTON_TEXT_COLOR visible 1" show           \
     " mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; setdvar coop_do " what "; } }\n"
 static const char kPage[] =
-    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 110 340 250\n"
+    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 80 340 316\n"
     "focusColor GLOBAL_FOCUSED_COLOR style "
     "WINDOW_STYLE_FILLED border 1 bordercolor .5 .5 .5 .5 backcolor .08 .08 .06 1 popup onESC { close coop_popmenu; }\n"
     "itemDef { name head text \"Co-op\" style 0 textscale HEADER_SIZE textstyle ITEM_TEXTSTYLE_SHADOWED rect 20 8 300 "
@@ -54,18 +54,30 @@ static const char kPage[] =
                                                      LINE("text \"The host's mission opens here by itself.\"", 60, .22,
                                                           SHOW("\"guest\"")) LINE("dvar \"coop_status\"", 92, .22,
                                                                                   SHOW("\"host\";\"guest\""))
-                                                         LINE("text \"To play alone again, restart the game.\"", 192,
+                                                         LINE("text \"To play alone again, restart the game.\"", 258,
                                                               .2, SHOW("\"host\";\"guest\""))
-                                                             SETTING("online", "Invite code when you host:", 130,
-                                                                     SHOW("\"none\""))
+                                                             LINE(
+                                                                 "text \"Without a code: a host on this network whose "
+                                                                 "code is off.\"",
+                                                                 120, .2,
+                                                                 SHOW("\"none\"")) SETTING("online",
+                                                                                           "Invite code when you host:",
+                                                                                           144, SHOW("\"none\""))
                                                                  SETTING("bleedout",
                                                                          "Downed player is back without help after:",
-                                                                         150, SHOW("\"none\";\"host\""))
+                                                                         162, SHOW("\"none\";\"host\""))
                                                                      SETTING(
                                                                          "key",
                                                                          "Co-op key (tap: mark, hold: bring player 2):",
-                                                                         170, "") BUTTON("close", "Close", 125, 216, "",
-                                                                                         "close coop_popmenu;") "}\n";
+                                                                         180, "") SETTING("savekey", "Save key:", 198,
+                                                                                          SHOW("\"none\";\"host\""))
+                                                                         SETTING("loadkey",
+                                                                                 "Key to load the last save:", 216,
+                                                                                 SHOW("\"none\";\"host\""))
+                                                                             SETTING("borderless",
+                                                                                     "Window without a frame:", 234, "")
+                                                                                 BUTTON("close", "Close", 125, 282, "",
+                                                                                        "close coop_popmenu;") "}\n";
 
 static int g_file;
 static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1;

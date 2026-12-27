@@ -133,6 +133,45 @@ static void Stick() {
     Flags(E1) |= 1;
 }
 
+// ---- the start: a mission or a checkpoint that both begin crawls until the guest has loaded it too, for at most
+// WAIT. It does not stand still: the guest's game needs some pictures of it to begin.
+static const int WAIT = 20000;
+static const float CRAWL = 0.1f;
+bool g_waiting;
+static bool g_together; // the guest was there when it began
+static int g_waitFrom;  // game time
+static DWORD g_waitEnd;
+
+static void StartWait() {
+    if (!g_together) return;
+    g_together = false;
+    g_waiting = true;
+    g_waitFrom = g_time;
+    g_waitEnd = GetTickCount() + WAIT;
+}
+
+static void StopWait(const char* why) {
+    if (!g_waiting) return;
+    g_waiting = false;
+    g_speed = 1;
+    Log("the start waited %d ms: %s", (int)(WAIT - (g_waitEnd - GetTickCount())), why);
+}
+
+// A command of the guest, by its time in the game: one from before the restart has another time.
+static void GuestIsHere(int time) {
+    if (g_waiting && time >= g_waitFrom && time <= g_time + 300) StopWait("player 2 is here");
+}
+
+static void Wait() {
+    if (!g_waiting) return;
+    if (!NetUp() || g_connState != 4)
+        StopWait("no player 2");
+    else if ((int)(g_waitEnd - GetTickCount()) < 0)
+        StopWait("long enough");
+    else
+        g_speed = CRAWL;
+}
+
 // Each server frame, before the snapshots.
 static void GuestInputs() {
     if (!g_joined) {
@@ -148,6 +187,7 @@ static void GuestInputs() {
     static u32 n, old;
     u8 c[INPUTSZ];
     while (NetNextInput(c)) {
+        GuestIsHere(*(int*)c);
         // it would make the game ignore all newer ones
         if (*(int*)c - g_time > 300) {
             if (old++ % 100 == 0) Log("a command from before the restart left out");
@@ -198,6 +238,7 @@ extern "C" void __cdecl SnapHook(u32 cl) {
     if (!g_joined) {
         f = 0;
         Join(true);
+        StartWait();
     } else if (++f == 60)
         Join(false); // again once the mission script has put the host's player at the start
     if (!g_cap.empty()) {
@@ -257,6 +298,7 @@ static void __cdecl hConnect(int n) {
     g_down[0] = g_down[1] = false;
     ClearTags();
     if (g_streaming) HostLink();
+    g_together = NetUp();
     Log("both players connected, storage %x", g_clients);
 }
 
@@ -291,6 +333,7 @@ static void __cdecl hFrame(int a, int b) {
         ConnectGuest();
         SpawnGuest();
         g_joined = false;
+        g_together = NetUp();
     }
     ((void(__cdecl*)(int, int))0x4da970)(a, b);
 }
@@ -382,6 +425,8 @@ void HostLink() {
 
 void HostFrame() {
     HostKey();
+    SaveKeys();
+    Wait();
     if (g_note && g_connState == 4 && GetTickCount() - g_note > 15000) {
         g_note = 0;
         Say("That checkpoint was made without co-op, so the mission starts from its beginning.");

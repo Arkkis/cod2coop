@@ -191,6 +191,7 @@ bool CoopRead(void* p, int n, int h, int* got) {
                 return true;
             }
             waited = true;
+            ReportBeat();
             if (GetTickCount() - t0 > 1000) {
                 MSG m;
                 PeekMessageA(&m, 0, 0, 0, PM_NOREMOVE);

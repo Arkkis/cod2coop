@@ -227,3 +227,46 @@ void HookCheckpoints() {
     HookCall(0x4da55a, (void*)LoadEntry);
     HookCall(0x518f68, (void*)CoverEntry);
 }
+
+// ---- the host's save and reload keys: the game itself has no way to save in the middle of a mission
+
+// The game's own request for a save, one that counts at once.
+static int Request(const char* name) {
+    int r;
+    __asm__ volatile("pushl $2\n pushl %3\n pushl %3\n movl $0x44a140,%%eax\n call *%%eax\n addl $12,%%esp"
+                     : "=a"(r)
+                     : "b"(name), "D"(1), "r"("")
+                     : "ecx", "edx", "memory", "cc");
+    return r;
+}
+
+static void SaveNow() {
+    static int turn;
+    if (g_down[0] || g_down[1]) return Say("Not while a player is down.");
+    if (Health(E0) * 3 < g_maxHealth[0] || (g_joined && Health(E1) * 3 < g_maxHealth[1]))
+        return Say("Not while a player is badly hurt.");
+    char name[64];
+    snprintf(name, sizeof name, "autosave\\%s-coop%d", MapName(), turn++ % 3 + 1);
+    int r = Request(name);
+    Log("save key: %s, %d", name, r);
+    Say(r < 0 ? "The game cannot save now." : "Saved.");
+}
+
+void SaveKeys() {
+    static bool was[KEYS];
+    static DWORD last;
+    for (int k : {(int)KEY_SAVE, (int)KEY_LOAD}) {
+        bool now = CoopKey(k), press = now && !was[k];
+        was[k] = now;
+        // 1c60f54, 1c60f58: the mission has failed and the last checkpoint is about to load
+        if (!press || g_connState != 4 || g_waiting || *g_nextMap || G(int, 0x1c60f54) || G(int, 0x1c60f58)) continue;
+        if (GetTickCount() - last < 2000) continue;
+        last = GetTickCount();
+        if (k == KEY_SAVE)
+            SaveNow();
+        else {
+            Log("reload key");
+            Cmd("loadgame_continue");
+        }
+    }
+}

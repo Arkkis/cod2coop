@@ -13,11 +13,15 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 ## Play
 1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (it is also in `coop-invite.txt` beside the game).
 2. Friend: **Co-op**, type the code, **Join**. An address works too (UDP port 27015).
+   On the same network or VPN no code is needed: the host turns **Invite code when you host** off, the friend leaves the code empty and presses **Join**.
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
+   At the start the host's mission waits up to 20 seconds for the friend's game to load.
 
 - A downed player gets up when the other holds USE beside them for three seconds. Left alone, they are back after 45 seconds (the host can change this): player 2 beside player 1,
   player 1 where they lie. When both are down, the last checkpoint loads.
 - The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
+- The compass shows the other player as a light blue arrow, red while they are down.
+- The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** loads the last save.
 - A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. This works after a restart of the host's game too:
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
@@ -25,12 +29,20 @@ It finds the game through Steam's library list and puts one file, `d3d9.dll`, be
 - Both need the same version of the mod; the Co-op page says so if they differ.
 - To play alone again, restart the game.
 
-Every setting is on the Co-op page: the invite code, the time until a downed player is back, and the co-op key (a letter, a digit or F1 to F12).
+Every setting is on the Co-op page: the invite code, the time until a downed player is back, the co-op, save and load keys (a letter, a digit or F1 to F12),
+and a window without a frame that fills the screen.
 The page keeps them in `d3d9.ini` beside the game.
 
 Hosting asks the router to open the port (UPnP) and uses a code server for the invite code.
 
-Logs: `coop.log`, `coop-net.log`.
+## Troubleshooting
+Everything named here is beside the game (Steam: right-click the game, **Manage**, **Browse local files**).
+- **No Co-op in the main menu**: `d3d9.dll` is missing. Some antivirus programs remove it: put it back with the installer and allow the file. The mod is made for Steam's
+  `CoD2SP_s.exe`, not for the multiplayer game or a disc version.
+- **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router, or use a VPN such as Tailscale or ZeroTier.
+- **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
+- **The page says that the versions differ**: install the same `cod2coop.zip` on both PCs.
+- **The game crashed or froze**: `coop-crash.txt` or `coop-freeze.txt` says where. Send it with `coop.log` and `coop-net.log` from both PCs. Addresses and user names are left out of the two reports, but not out of the logs.
 
 ## Build
 `git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`.
@@ -41,7 +53,7 @@ Logs: `coop.log`, `coop-net.log`.
 - `src/host.cpp`: player 2 in the host's game, their inputs, and the stream. `src/playback.cpp`: the guest plays it live and sends its inputs.
 - On the host: `src/place.cpp` where player 2 stands and rides, `src/health.cpp` hits, going down and helping up, `src/lag.cpp` player 2's shots land where they saw the target, up to 250 ms ago, `src/scripts.cpp` the mission's scripts for two players, `src/checkpoint.cpp` saves and restarts, `src/body.cpp` the players' bodies and weapons, `src/settings.cpp` game settings the mission changes.
 - On both: `src/sound.cpp` what each player hears.
-- `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
+- `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/report.cpp`: crash and freeze reports. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
 
 ## Test
 - `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission.

@@ -235,7 +235,7 @@ static void Send(int kind, u32 num, int part, int parts, const void* d, int n) {
     Out(b, sizeof h + n);
 }
 
-static void SendHello(int kind) {
+static Hello MyHello(int kind) {
     Hello h = {};
     h.h.magic = MAGIC;
     h.h.kind = kind;
@@ -243,7 +243,28 @@ static void SendHello(int kind) {
     h.id = g_myId;
     h.tagLo = (u32)g_tag;
     h.tagHi = (u32)(g_tag >> 32);
+    return h;
+}
+
+static void SendHello(int kind) {
+    Hello h = MyHello(kind);
     Out(&h, sizeof h);
+}
+
+// To every PC on the networks this one is in, a VPN's too. Only a host without an invite code answers.
+static void CallAround() {
+    Hello h = MyHello(HELLO);
+    u32 mine[16], to[18] = {htonl(INADDR_LOOPBACK), htonl(INADDR_BROADCAST)};
+    int n = CoopLocalIPv4(mine, 16);
+    for (int i = 0; i < n; i++) to[2 + i] = mine[i] | htonl(0xff);
+    AllowBroadcast();
+    for (int i = 0; i < n + 2; i++) {
+        sockaddr_in a = {};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(COOP_PORT);
+        a.sin_addr.s_addr = to[i];
+        SendTo(&h, sizeof h, a);
+    }
 }
 
 static u32 ConnOf(u32 host, u32 guest) {
@@ -562,6 +583,7 @@ static void SendWaiting(u32 now) {
 
 static bool g_fromMenu;
 static char g_to[128]; // what the player typed in the menu
+static bool g_search;  // for a host on this network
 
 static void Setting(const char* env, const char* key, char* out, int size) {
     const char* e = getenv(env);
@@ -579,8 +601,9 @@ static bool GuestSocket(u32 now) {
     else
         Setting("COOP_JOIN", "join", to, sizeof to);
     for (int n = strlen(to); n && (u8)to[n - 1] <= 32;) to[--n] = 0;
-    if (!to[0]) snprintf(to, sizeof to, "127.0.0.1");
     CoopNetInit();
+    g_search = !to[0] && g_fromMenu;
+    if (!to[0]) snprintf(to, sizeof to, "127.0.0.1");
     static CoopInvite last;
     static std::string lastOf;
     CoopInvite code;
@@ -753,7 +776,7 @@ static void Run() {
                 if (g_isHost) Status("The game's network port is in use. Close the other game.");
                 continue;
             }
-            Status(wait);
+            Status(g_search ? "Looking for a host without an invite code on this network..." : wait);
             if (online) {
                 KeepSecret();
                 CoopUpnpStart(COOP_PORT);
@@ -796,9 +819,9 @@ static void Run() {
             Log("the invite code is in coop-invite.txt");
         }
         if (!g_linked) {
-            if (!g_isHost && now - lastHello >= 250) {
+            if (!g_isHost && now - lastHello >= (g_search ? 500u : 250u)) {
                 lastHello = now;
-                SendHello(HELLO);
+                g_search ? CallAround() : SendHello(HELLO);
             }
             continue;
         }

@@ -54,7 +54,7 @@ struct NetRec {
     u32 at = 0; // when it arrived, GetTickCount
 };
 
-// join: the code or address typed in the menu, or "". menu: online unless the settings say otherwise.
+// join: the code or address typed in the menu, or "": from the menu, the first host found on this network. menu: online unless the settings say otherwise.
 void NetStart(bool host, const char* join, bool menu);
 bool NetUp();
 bool NetTake();                                       // true once for each new link, which counts as up from then on

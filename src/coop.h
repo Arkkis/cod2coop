@@ -14,6 +14,7 @@ extern bool g_host, g_guest; // the role for this run of the game; neither: the 
 extern bool g_streaming; // the mission is being recorded for the guest
 extern bool g_joined;    // the guest sees the mission and plays
 extern int g_first;      // inputs left of the guest's first second
+extern bool g_waiting;   // the mission crawls until the guest has loaded it
 extern u32 g_restarts;   // counts the streams: a new one begins with every mission, load and link
 void Alone();            // the guest is gone
 void HostLink();
@@ -68,6 +69,7 @@ void HookScripts();
 extern bool g_loaded; // a save was loaded since the last server frame
 const char* MapName();
 void FindKept();
+void SaveKeys(); // host, each picture: the save and reload keys
 void Join(bool all);
 void HookCheckpoints();
 
@@ -105,8 +107,9 @@ void Ambients(); // each server frame
 
 // ---- tag.cpp: the other player's name, markers and the co-op key
 static const u32 KEYBIT = 0x40000000; // the guest's co-op key among the buttons of a command
-bool CoopKey();                       // held now
-bool SetKey(const char* name);
+enum { KEY_COOP, KEY_SAVE, KEY_LOAD, KEYS };
+bool CoopKey(int key = KEY_COOP); // held now
+bool SetKey(int key, const char* name); // false: no such key, or another one has it
 std::string PressedKey();
 void HostKey();                       // each picture
 void KeyIs(int n, bool held, int time);

@@ -11,6 +11,15 @@ void* Hook(u32 a, void* to, int n, const char* expect); // returns a trampoline 
 bool HookCall(u32 site, void* to);
 void Imm(u32 a, u32 was, u32 to); // replaces a number inside an instruction
 
+extern bool g_windowed;            // the picture is in a window
+void Borderless(bool on);         // the window covers the screen, without a frame
+
+// ---- report.cpp: a text file after a crash or a freeze
+void ReportInit();
+void ReportLine(const char* s); // of the log
+void ReportBeat();              // the game is alive
+void ReportFatal(const char* text);
+
 // ---- engine.cpp
 typedef int(__cdecl* FileIO)(void*, int, int);
 void EngineInit();
@@ -24,7 +33,7 @@ bool CoopRead(void* p, int n, int h, int* got); // the game reads a file; true: 
 void CoopWin(const char* next);                 // for tests, from cmd.txt: ends the mission ...
 void CoopKill(int n);                           // ... kills a player ...
 void CoopHurt(int n, int health);               // ... leaves them this much health ...
-void CoopPress(int ms);                         // ... or holds this player's co-op key
+void CoopPress(int ms, int key);                // ... or holds one of this player's keys
 
 // ---- menu.cpp
 int __cdecl MenuOpen(const char* name, int* h, int a, int b);

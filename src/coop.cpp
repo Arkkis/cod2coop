@@ -95,7 +95,10 @@ static const char* DvarText(const char* n) {
 }
 
 // The settings on the Co-op page. d3d9.ini keeps them.
-static std::string g_online, g_bleed, g_keyName;
+static std::string g_online, g_bleed;
+static const char* const KEYNAMES[KEYS] = {"key", "savekey", "loadkey"};
+static std::string g_keyName[KEYS] = {"T", "F5", "F9"};
+static int g_borderless; // 2: the game filled the screen before
 
 static std::string Kept(const char* key, const char* def) {
     char v[64];
@@ -107,23 +110,53 @@ static std::string Kept(const char* key, const char* def) {
 static void ShowSettings() {
     SetDvar("coop_online", atoi(g_online.c_str()) ? "yes" : "no");
     SetDvar("coop_bleedout", atoi(g_bleed.c_str()) ? (g_bleed + " seconds").c_str() : "never");
-    SetDvar("coop_key", g_keyName.c_str());
+    for (int k = 0; k < KEYS; k++) SetDvar((std::string("coop_") + KEYNAMES[k]).c_str(), g_keyName[k].c_str());
+    SetDvar("coop_borderless", !g_borderless ? "no" : g_windowed ? "yes" : "at next start");
 }
 
 static void LoadSettings() {
     g_online = Kept("online", "1");
     g_bleed = Kept("bleedout", "45");
-    g_keyName = Kept("key", "T");
+    g_borderless = atoi(Kept("borderless", "0").c_str());
     if (!isdigit((u8)g_bleed[0])) g_bleed = "45";
-    if (!SetKey(g_keyName.c_str())) g_keyName = "T";
+    for (int k = 0; k < KEYS; k++) SetKey(k, ""); // so that the old ones are in nobody's way
+    for (int k = 0; k < KEYS; k++) {
+        std::string s = Kept(KEYNAMES[k], g_keyName[k].c_str());
+        if (s.empty() || !SetKey(k, s.c_str())) {
+            s = g_keyName[k];
+            if (!SetKey(k, s.c_str())) s = "none";
+        }
+        g_keyName[k] = s;
+    }
     SetBleedout(atoi(g_bleed.c_str()));
     ShowSettings();
 }
 
-// "Change" on the page. what: the setting, or "". The next key that is pressed becomes the co-op key; without one in
+// Only the main menu can start the picture anew at once; in a mission it waits for the next start.
+static void ChangeWindow() {
+    bool full = false;
+    if (!g_borderless) {
+        g_borderless = g_windowed ? 1 : 2;
+        Borderless(true);
+        if (!g_windowed) Cmd("seta r_fullscreen 0");
+        full = !g_windowed;
+    } else {
+        full = g_borderless == 2;
+        g_borderless = 0;
+        Borderless(false);
+        if (full) Cmd("seta r_fullscreen 1");
+    }
+    CoopIniWrite("coop", "borderless", std::to_string(g_borderless).c_str());
+    if (full && !g_connState) Cmd("vid_restart");
+}
+
+// "Change" on the page. what: the setting, or "". The next key that is pressed becomes that key; without one in
 // ten seconds the old one stays.
 static void Change(const std::string& what) {
     static DWORD til;
+    static int key;
+    int k = 0;
+    while (k < KEYS && what != KEYNAMES[k]) k++;
     if (what == "online") {
         g_online = atoi(g_online.c_str()) ? "0" : "1";
         CoopIniWrite("coop", "online", g_online.c_str());
@@ -134,18 +167,22 @@ static void Change(const std::string& what) {
         g_bleed = std::to_string(next);
         CoopIniWrite("coop", "bleedout", g_bleed.c_str());
         SetBleedout(next);
-    } else if (what == "key") {
+    } else if (what == "borderless") {
+        ChangeWindow();
+    } else if (k < KEYS) {
+        if (til) ShowSettings();
         til = GetTickCount() + 10000;
-        SetDvar("coop_key", "press a key");
+        key = k;
+        SetDvar(("coop_" + what).c_str(), "press a key");
         return;
     } else {
         if (!til) return;
-        std::string k = PressedKey();
-        if (k.empty() && (int)(til - GetTickCount()) > 0) return;
+        std::string name = PressedKey();
+        if (name.empty() && (int)(til - GetTickCount()) > 0) return;
         til = 0;
-        if (SetKey(k.c_str())) {
-            g_keyName = k;
-            CoopIniWrite("coop", "key", k.c_str());
+        if (!name.empty() && SetKey(key, name.c_str())) {
+            g_keyName[key] = name;
+            CoopIniWrite("coop", KEYNAMES[key], name.c_str());
         }
     }
     ShowSettings();
@@ -168,8 +205,14 @@ static void CoopMenu() {
         return;
     }
     std::string what = DvarText("coop_do");
-    bool change = what == "online" || what == "bleedout" || what == "key";
+    bool change = what == "online" || what == "bleedout" || what == "key" || what == "savekey" || what == "loadkey" ||
+                  what == "borderless";
     if (change) SetDvar("coop_do", "");
+    static bool window = g_windowed;
+    if (window != g_windowed) {
+        window = g_windowed;
+        ShowSettings();
+    }
     Change(change ? what : "");
     const char* r = g_host ? "host" : g_guest ? "guest" : "none";
     if (strcmp(r, role)) {
@@ -199,10 +242,7 @@ static void CoopMenu() {
         return;
     }
     std::string to = DvarText("coop_join");
-    if (what == "join" && to.find_first_not_of(' ') == std::string::npos) {
-        SetDvar("coop_do", "");
-        return;
-    }
+    if (to.find_first_not_of(' ') == std::string::npos) to.clear();
     SetDvar("coop_do", "");
     Start(what == "host", what == "join" ? to.c_str() : "", true);
 }

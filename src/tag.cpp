@@ -16,6 +16,7 @@ struct Marker {
 struct Mate {
     float at[3];
     int down; // 1: player 1, 2: player 2, 4: the guest plays
+    float yaw;
 };
 
 // Both sides: what is shown. The guest's comes from the host.
@@ -24,18 +25,23 @@ static Mate g_mate;
 
 // ---- the key
 
-static int g_key = 'T';  // Windows' number of it
-static DWORD g_pressTil; // cmd.txt, for tests: held until then
+static int g_keys[KEYS] = {'T', VK_F5, VK_F9}; // Windows' numbers of them
+static DWORD g_pressTil[KEYS];                 // cmd.txt, for tests: held until then
 
-// A letter, a digit or F1 to F12; false: none of these.
-bool SetKey(const char* k) {
-    int f = 0;
+// A letter, a digit, F1 to F12, or "" for none; false: none of these, or another key of ours.
+bool SetKey(int key, const char* k) {
+    int f = 0, to;
     if ((k[0] == 'F' || k[0] == 'f') && sscanf(k + 1, "%d", &f) == 1 && f >= 1 && f <= 12)
-        g_key = VK_F1 + f - 1;
+        to = VK_F1 + f - 1;
     else if (isalnum((u8)k[0]) && !k[1])
-        g_key = toupper(k[0]);
+        to = toupper(k[0]);
+    else if (!k[0])
+        to = 0;
     else
         return false;
+    for (int i = 0; i < KEYS; i++)
+        if (to && i != key && g_keys[i] == to) return false;
+    g_keys[key] = to;
     return true;
 }
 
@@ -56,14 +62,14 @@ std::string PressedKey() {
 }
 
 // Not while the player types, is in a menu, or in another window.
-bool CoopKey() {
-    if (g_pressTil && (int)(g_pressTil - GetTickCount()) > 0) return true;
-    if (g_catcher || !(GetAsyncKeyState(g_key) & 0x8000)) return false;
+bool CoopKey(int key) {
+    if (g_pressTil[key] && (int)(g_pressTil[key] - GetTickCount()) > 0) return true;
+    if (g_catcher || !(GetAsyncKeyState(g_keys[key]) & 0x8000)) return false;
     return OurWindow();
 }
 
-void CoopPress(int ms) {
-    g_pressTil = (GetTickCount() + ms) | 1;
+void CoopPress(int ms, int key) {
+    if (key >= 0 && key < KEYS) g_pressTil[key] = (GetTickCount() + ms) | 1;
 }
 
 // ---- host
@@ -147,7 +153,8 @@ void Tags() {
     for (int n = 0; n < 2; n++) {
         Marker& m = g_mark[n];
         u32 e = Ent(m.ent);
-        if (m.on && (g_time > g_markEnd[n] || g_markEnd[n] - g_time > STAYS || (m.ent && (!InUse(e) || Health(e) <= 0))))
+        if (m.on &&
+            (g_time > g_markEnd[n] || g_markEnd[n] - g_time > STAYS || (m.ent && (!InUse(e) || Health(e) <= 0))))
             m.on = false;
         *b = 0;
         if (m.on) snprintf(b, sizeof b, "%.0f %.0f %.0f %d", m.at[0], m.at[1], m.at[2], m.ent);
@@ -157,12 +164,13 @@ void Tags() {
     }
     // the guest's game knows the host's place only while they could see each other
     int down = (g_down[0] ? 1 : 0) | (g_down[1] ? 2 : 0) | 4;
-    float *o = Origin(E0), d = 0;
+    float *o = Origin(E0), d = 0, yaw = PsAngles(Ps(E0))[1], turned = fabsf(remainderf(yaw - g_mate.yaw, 360));
     for (int i = 0; i < 3; i++) d += fabsf(o[i] - g_mate.at[i]);
-    if (!fresh && d < 80 && down == g_mate.down) return;
+    if (!fresh && d < 80 && turned < 30 && down == g_mate.down) return;
     memcpy(g_mate.at, o, 12);
     g_mate.down = down;
-    snprintf(b, sizeof b, "%.0f %.0f %.0f %d", o[0], o[1], o[2], down);
+    g_mate.yaw = yaw;
+    snprintf(b, sizeof b, "%.0f %.0f %.0f %d %.0f", o[0], o[1], o[2], down, yaw);
     SendValue("mate", b);
 }
 
@@ -175,7 +183,7 @@ void ClearTags() {
 
 bool TakeTag(const char* name, const char* v) {
     if (!strcmp(name, "mate")) {
-        sscanf(v, "%f %f %f %d", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down);
+        sscanf(v, "%f %f %f %d %f", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down, &g_mate.yaw);
         return true;
     }
     if (strcmp(name, "mark0") && strcmp(name, "mark1")) return false;
@@ -244,14 +252,17 @@ static void Above(const float* at, float up, const char* name, const float* colo
 }
 
 void DrawTags() {
-    static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1}, kEnemy[4] = {1, 0.3f, 0.2f, 0.9f},
-                       kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
+    static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
+                       kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
     if (!NetUp() || !(g_mate.down & 4)) return;
     float at[3];
     // each game shows the other player as entity 1
     if (!Shown(1, at)) memcpy(at, g_host ? Origin(E1) : g_mate.at, 12);
     bool down = g_mate.down & (g_host ? 2 : 1);
-    Above(at, down ? 30 : 80, down ? (g_host ? "Player 2 is down" : "Player 1 is down") : g_host ? "Player 2" : "Player 1",
+    Above(at, down ? 30 : 80,
+          down     ? (g_host ? "Player 2 is down" : "Player 1 is down")
+          : g_host ? "Player 2"
+                   : "Player 1",
           down ? kDown : kMate);
     for (Marker& m : g_mark) {
         if (!m.on) continue;
@@ -265,6 +276,54 @@ static void __cdecl HostDraw() {
     ((void(__cdecl*)())0x4bf8b0)();
 }
 
+// After the mission's own texts and its black start picture.
+static void __cdecl HostDrawLast() {
+    static const float color[4] = {1, 0.85f, 0.3f, 0.9f};
+    if (g_waiting)
+        Text("Waiting for the other player", G(int, 0xf79138) + G(int, 0xf79140) / 2,
+             G(int, 0xf7913c) + G(int, 0xf79144) * 0.3f, color);
+    ((void(__cdecl*)())0x4bf340)();
+}
+
+// The compass shows the soldiers of one's own side from a table that it fills from the picture. It is drawn once more
+// with only the other player in it, in their colour.
+struct Dot {
+    int time;
+    float x, y, yaw;
+    int ping, pinging;
+};
+
+static void __cdecl Compass(float* rect, u32 material, float* color) {
+    auto draw = (void(__cdecl*)(float*, u32, float*))0x4c0f20;
+    draw(rect, material, color);
+    if (!NetUp() || !(g_mate.down & 4)) return;
+    static const int DOTS = 32;
+    Dot *dots = (Dot*)0xf79a88, was[DOTS], mate = {g_drawnTime};
+    float at[3];
+    if (Shown(1, at))
+        mate.yaw = G(float, 0xf7eb80 + 0x184 + 0x158);
+    else {
+        memcpy(at, g_host ? Origin(E1) : g_mate.at, 12);
+        mate.yaw = g_host ? PsAngles(Ps(E1))[1] : g_mate.yaw;
+    }
+    mate.x = at[0];
+    mate.y = at[1];
+    int& count = G(int, G(u32, 0xf5bd28) + 0x85c8);
+    int n = count;
+    memcpy(was, dots, sizeof was);
+    memset(dots, 0, sizeof was);
+    dots[0] = mate;
+    count = 0;
+    float blue[4] = {0.35f, 0.75f, 1, color[3]}, red[4] = {1, 0.35f, 0.25f, color[3]};
+    u32 white = G(u32, 0xf5bca0); // the icon of a soldier who shoots
+    draw(rect, white ? white : material, g_mate.down & (g_host ? 2 : 1) ? red : blue);
+    count = n;
+    memcpy(dots, was, sizeof was);
+}
+
 void HookTags() {
-    if (g_host) HookCall(0x4bfabe, (void*)HostDraw); // the guest's: AimDraw
+    HookCall(0x4aa8a3, (void*)Compass);
+    if (!g_host) return; // the guest's: AimDraw
+    HookCall(0x4bfabe, (void*)HostDraw);
+    HookCall(0x4bfb34, (void*)HostDrawLast);
 }

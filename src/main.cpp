@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "game.h"
+#include "../core/shared/coop_os.h"
 
 static FILE* g_log;
 
@@ -17,14 +18,16 @@ void Log(const char* f, ...) {
         if (!tried) g_log = fopen("coop.log", "w");
         tried = true;
     }
-    if (!g_log) return;
+    char b[1024];
+    int n = snprintf(b, sizeof b, "%8lu ", GetTickCount());
     va_list a;
     va_start(a, f);
-    fprintf(g_log, "%8lu ", GetTickCount());
-    vfprintf(g_log, f, a);
-    fputc('\n', g_log);
-    fflush(g_log);
+    vsnprintf(b + n, sizeof b - n, f, a);
     va_end(a);
+    ReportLine(b);
+    if (!g_log) return;
+    fprintf(g_log, "%s\n", b);
+    fflush(g_log);
 }
 
 // ---- patching
@@ -116,6 +119,45 @@ static void Capture(IDirect3DDevice9* d) {
     bb->Release();
 }
 
+// ---- the window without a frame
+bool g_windowed;
+static HWND g_window;
+static LONG g_style; // what it had before, or 0
+static RECT g_rect;
+
+void Borderless(bool on) {
+    if (!g_window || !g_windowed || IsIconic(g_window)) return;
+    if (on) {
+        MONITORINFO m = {sizeof m};
+        if (!GetMonitorInfoA(MonitorFromWindow(g_window, MONITOR_DEFAULTTONEAREST), &m)) return;
+        if (!g_style) {
+            g_style = GetWindowLongA(g_window, GWL_STYLE);
+            GetWindowRect(g_window, &g_rect);
+        }
+        const RECT& r = m.rcMonitor;
+        SetWindowLongA(g_window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(g_window, HWND_NOTOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                     SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        Log("window without a frame, %ldx%ld", r.right - r.left, r.bottom - r.top);
+    } else if (g_style) {
+        SetWindowLongA(g_window, GWL_STYLE, g_style);
+        SetWindowPos(g_window, HWND_NOTOPMOST, g_rect.left, g_rect.top, g_rect.right - g_rect.left,
+                     g_rect.bottom - g_rect.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        g_style = 0;
+    }
+}
+
+// After each new device or mode.
+static void Window(HWND h, const D3DPRESENT_PARAMETERS* p) {
+    if (p->hDeviceWindow) h = p->hDeviceWindow;
+    if (h != g_window) g_style = 0;
+    g_window = h;
+    g_windowed = p->Windowed;
+    char on[8];
+    CoopIniString("coop", "borderless", "0", on, sizeof on);
+    if (atoi(on)) Borderless(true);
+}
+
 typedef HRESULT(WINAPI* PresentFn)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 typedef HRESULT(WINAPI* ResetFn)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 typedef HRESULT(WINAPI* CreateDevFn)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
@@ -128,6 +170,7 @@ static u32 g_presents;
 
 static HRESULT WINAPI hPresent(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) {
     if (!g_presents++) Log("device present");
+    ReportBeat();
     Capture(d);
     g_in = true;
     HRESULT x = oPresent(d, a, b, h, r);
@@ -156,7 +199,9 @@ static HRESULT WINAPI hReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p) {
     if (g_sys) g_sys->Release();
     if (g_rt) g_rt->Release();
     g_sys = g_rt = 0;
-    return oReset(d, p);
+    HRESULT r = oReset(d, p);
+    if (SUCCEEDED(r)) Window(g_window, p);
+    return r;
 }
 
 static void VPatch(void** vt, int i, void* to, void** old) {
@@ -177,6 +222,7 @@ static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, D
             VPatch(*(void***)c, 3, (void*)hSwap, (void**)&oSwap);
             c->Release();
         }
+        Window(h, p);
     }
     Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r);
     return r;

@@ -104,7 +104,9 @@ static void Script() {
             continue;
         }
         if (!strncmp(l, "coopkey ", 8)) {
-            CoopPress(atoi(l + 8));
+            int ms = 0, key = 0;
+            sscanf(l + 8, "%d %d", &ms, &key);
+            CoopPress(ms, key);
             continue;
         }
         if (!strncmp(l, "coopwin ", 8)) {
@@ -120,6 +122,7 @@ static void Script() {
 }
 
 static void __cdecl hFrame() {
+    ReportBeat();
     Script();
     CoopFrame();
     Stats();
@@ -148,7 +151,10 @@ static LONG CALLBACK Veh(EXCEPTION_POINTERS* e) {
 // start-up questions ("computer changed", "optimal settings") would block a hidden game: answer No
 static int WINAPI hMessageBox(HWND, const char* t, const char* c, UINT f) {
     Log("message box [%s] %s", c ? c : "", t ? t : "");
-    if (c && strstr(c, "Fatal")) ExitProcess(1);
+    if (c && strstr(c, "Fatal")) {
+        ReportFatal(t ? t : "");
+        ExitProcess(1);
+    }
     return (f & 0xF) == MB_OK ? IDOK : IDNO;
 }
 
@@ -159,6 +165,7 @@ void EngineInit() {
         Poke(mb, j, 5);
     }
     AddVectoredExceptionHandler(1, Veh);
+    ReportInit();
     oWrite = (FileIO)Hook(0x41d550, (void*)hWrite, 5, "\x53\x8b\x5c\x24\x10");
     oRead = (FileIO)Hook(0x41d480, (void*)hRead, 5, "\x51\x8b\x44\x24\x10");
     oFrame = (void(__cdecl*)())0x42ed20;
