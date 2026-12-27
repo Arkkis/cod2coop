@@ -242,7 +242,7 @@ static void Yes() {
 
 typedef void(__cdecl* Function)();
 static Function oDistance[2];
-static Method oTouching, oUse, oBusy[3], oDamage, oGoal, oShock, oSee;
+static Method oTouching, oUse, oBusy[3], oDamage, oGoal, oShock, oKick, oSee;
 
 // To the nearer player.
 template <int I>
@@ -376,10 +376,19 @@ static int __cdecl WeaponSlot() {
     return out;
 }
 
-// A blast stuns both when they are close.
+// A blast stuns both, and shakes the view of both, when they are close.
+static bool Near() {
+    return Second() && Apart(Origin(E0), Origin(E1)) < 600.f * 600.f;
+}
+
 static void __cdecl hShock(u32 ref) {
-    if (!ref && Second() && Apart(Origin(E0), Origin(E1)) < 600.f * 600.f) First(oShock, 1);
+    if (!ref && Near()) First(oShock, 1);
     oShock(ref);
+}
+
+static void __cdecl hKick(u32 ref) {
+    if (!ref && Near()) First(oKick, 1);
+    oKick(ref);
 }
 
 static Method oUseBy;
@@ -521,6 +530,7 @@ void HookScripts() {
     Script(0x570ce4, "cansee", (void*)hSee, &oSee);
     Script(0x570ed0, "setgoalentity", (void*)hGoal, &oGoal);
     Script(0x56f378, "shellshock", (void*)hShock, &oShock);
+    Script(0x56f390, "viewkick", (void*)hKick, &oKick);
     Script(0x56f06c, "useby", (void*)hUseBy, &oUseBy);
     HookBoth<0>();
     oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00");

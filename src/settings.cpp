@@ -3,10 +3,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <map>
 
 static const char* const kShared[] = {"ui_deadquote",
                                       "ui_victoryquote",
                                       "cg_drawHUD",
+                                      "cg_fov",
                                       "cg_hudCompassMaxRange",
                                       "cg_viewVehicleInfluence",
                                       "g_friendlyNameDist",
@@ -29,6 +31,7 @@ static const char* const kShared[] = {"ui_deadquote",
 static const int SHARED = sizeof kShared / sizeof *kShared;
 static std::string g_value[SHARED];
 static bool g_hasValue[SHARED]; // host: what the guest was told last. Guest: its own values from before
+static std::map<std::string, std::string> g_told; // guest: the host's values
 
 u32 Dvar(const char* n) {
     return ((u32(__cdecl*)(const char*))0x431260)(n);
@@ -101,6 +104,57 @@ static void __cdecl AimDraw() {
     ((void(__cdecl*)())0x4bf8b0)();
 }
 
+// The mission's config strings (objectives, sounds, fog and more) come with the stream's header, and each later change
+// as a command. The guest's game loses the commands that come before its own level is ready, so the host sends each
+// change this way too. Not the background sound and the aimed friend, which are each player's own.
+static const int TEXTS = 0x800;
+static std::string g_text[TEXTS];         // host: what the guest was told
+static std::map<int, std::string> g_late; // guest: the changes since the header
+static bool g_starting;                   // guest: the level is not ready yet
+
+static bool Own(int i) {
+    return i == 3 || i == 5 || i == 11 || i == 12;
+}
+
+void KeepTexts() {
+    for (int i = 0; i < TEXTS; i++) g_text[i] = Str(ConfigStr(i));
+}
+
+static void SendTexts() {
+    for (int i = 0; i < TEXTS; i++) {
+        const char* s = Str(ConfigStr(i));
+        if (Own(i) || g_text[i] == s) continue;
+        g_text[i] = s;
+        SendValue(("text" + std::to_string(i)).c_str(), g_text[i]);
+    }
+}
+
+void NewTexts() {
+    g_late.clear();
+    g_starting = true;
+}
+
+void LateTexts() {
+    if (!g_starting) return;
+    g_starting = false;
+    for (auto& v : g_told) SetValue(v.first.c_str(), v.second.c_str()); // the level's own scripts have run here too
+    u32 kept[3] = {G(u32, 0x6c0280), G(u32, 0x6bb684), G(u32, 0x6bb688)};
+    for (auto& t : g_late) {
+        if (t.second == Str(G(u16, 0x6204f0 + t.first * 2))) continue;
+        std::string num = std::to_string(t.first);
+        G(u32, 0x6c0280) = 3;
+        G(u32, 0x6bb684) = (u32)num.c_str();
+        G(u32, 0x6bb688) = (u32)t.second.c_str();
+        ((void(__cdecl*)())0x401520)(); // the text
+        ((void(__cdecl*)())0x4a5bc0)(); // and what the game makes of it
+        Log("late text %d: %.80s", t.first, t.second.c_str());
+    }
+    G(u32, 0x6c0280) = kept[0];
+    G(u32, 0x6bb684) = kept[1];
+    G(u32, 0x6bb688) = kept[2];
+    g_late.clear();
+}
+
 // Guest: in its place among the world frames, so it shows when the host saw it.
 void TakeValue(const Bytes& b) {
     if (b.empty() || b.back()) return;
@@ -111,6 +165,10 @@ void TakeValue(const Bytes& b) {
         g_aim[n[3] - '0'] = n + l;
         return;
     }
+    if (int i; sscanf(n, "text%d", &i) == 1) {
+        if (g_starting && i >= 0 && i < TEXTS) g_late[i] = n + l;
+        return;
+    }
     for (int i = 0; i < SHARED; i++)
         if (!strcmp(n, kShared[i])) {
             if (u32 v = Dvar(n))
@@ -119,6 +177,7 @@ void TakeValue(const Bytes& b) {
                     g_value[i] = Value(v);
                 }
             SetValue(n, n + l);
+            g_told[n] = n + l;
         }
 }
 
@@ -152,10 +211,12 @@ static void SendValues(bool all) {
             SendValue(i ? "aim1" : "aim0", g_aim[i]);
         }
     fresh = false;
+    if (g_streaming) SendTexts();
 }
 
 // Guest, once the link is gone: their own settings again.
 static void RestoreValues() {
+    g_told.clear();
     for (int i = 0; i < SHARED; i++)
         if (g_hasValue[i]) {
             g_hasValue[i] = false;

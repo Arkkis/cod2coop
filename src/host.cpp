@@ -367,6 +367,7 @@ static void Stream() {
     } else if (!g_recording) {
         g_cap.clear();
         g_streaming = true;
+        KeepTexts();
         Cmd("record coop");
         Log("streaming");
     }

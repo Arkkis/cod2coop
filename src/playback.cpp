@@ -114,6 +114,7 @@ static void Clock() {
 
 // A film, the end of the mission or a new mission: the playback has to stop here.
 static bool Ends(NetRec& r) {
+    if (r.type == 'H') NewTexts();
     if (r.type == 'M') {
         g_film.assign((char*)r.d.data(), r.d.size());
         g_again = true;
@@ -337,6 +338,7 @@ void GuestFrame() {
     PlayAgain();
     Begin();
     Notices();
+    if (g_connState == 4 && g_demoPlaying && !g_quick && G(u32, 0xf5bd28)) LateTexts();
     if (NetUp()) SendInputs();
 }
 
