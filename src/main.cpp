@@ -9,17 +9,14 @@
 #include <stdlib.h>
 #include "game.h"
 #include "../core/shared/coop_os.h"
+#include "../core/shared/coop_rules.h"
 
 static FILE* g_log;
+static char g_logName[MAX_PATH];
 
 void Log(const char* f, ...) {
-    if (!g_log) {
-        static bool tried;
-        if (!tried) g_log = fopen("coop.log", "w");
-        tried = true;
-    }
     char b[1024];
-    int n = snprintf(b, sizeof b, "%8lu ", GetTickCount());
+    int n = strncmp(f, "[COOP]", 6) ? snprintf(b, sizeof b, "%8lu ", GetTickCount()) : 0;
     va_list a;
     va_start(a, f);
     vsnprintf(b + n, sizeof b - n, f, a);
@@ -28,6 +25,17 @@ void Log(const char* f, ...) {
     if (!g_log) return;
     fprintf(g_log, "%s\n", b);
     fflush(g_log);
+}
+
+// Only the game opens the log: the process that waits for a crash runs this DLL too, and reads it. The log of the game
+// before stays as coop.prev.log, for a crash that nobody was asked about.
+static void OpenLog() {
+    char exe[MAX_PATH], prev[MAX_PATH];
+    GetModuleFileNameA(0, exe, MAX_PATH);
+    if (!strstr(exe, "CoD2SP_s") || !GetFullPathNameA("coop.log", MAX_PATH, g_logName, 0)) return;
+    CoopLogSibling(prev, sizeof prev, g_logName, "prev");
+    MoveFileExA(g_logName, prev, MOVEFILE_REPLACE_EXISTING);
+    g_log = fopen(g_logName, "w");
 }
 
 // ---- patching
@@ -248,11 +256,12 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT v) {
     static bool right;
     if (!real) {
         char p[MAX_PATH];
+        OpenLog();
         GetSystemDirectoryA(p, MAX_PATH);
         strcat(p, "\\d3d9.dll");
         real = (IDirect3D9 * (WINAPI*)(UINT)) GetProcAddress(LoadLibraryA(p), "Direct3DCreate9");
         Log("real d3d9 %p", real);
-        if (real && (right = RightGame())) EngineInit();
+        if (real && (right = RightGame())) EngineInit(g_logName);
     }
     IDirect3D9* d = real ? real(v) : 0;
     if (d && right) VPatch(*(void***)d, 16, (void*)hCreateDev, (void**)&oCreateDev);

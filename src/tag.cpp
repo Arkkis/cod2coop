@@ -254,6 +254,9 @@ static void Above(const float* at, float up, const char* name, const float* colo
 void DrawTags() {
     static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
                        kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
+    if (!g_notice.empty())
+        Text(g_notice.c_str(), G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.2f,
+             kPlace);
     if (!NetUp() || !(g_mate.down & 4)) return;
     float at[3];
     // each game shows the other player as entity 1

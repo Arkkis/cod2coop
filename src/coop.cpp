@@ -32,6 +32,7 @@ static void NoPause() {
 
 static void WINAPI hExit(UINT c) {
     NetBye();
+    ReportEnd();
     ExitProcess(c);
 }
 
@@ -68,12 +69,12 @@ static void Start(bool host, const char* join, bool menu) {
         HookHost();
     } else
         HookPlayback();
-    HookExit();
     NetStart(g_host, join, menu);
     Log("role %s", host ? "host" : "guest");
 }
 
 void CoopInit() {
+    HookExit();
     char r[16];
     if (const char* e = getenv("COOP_ROLE"))
         snprintf(r, sizeof r, "%s", e);
@@ -95,14 +96,14 @@ static const char* DvarText(const char* n) {
 }
 
 // The settings on the Co-op page. d3d9.ini keeps them.
-static std::string g_online, g_bleed;
+static std::string g_online, g_bleed, g_report;
 static const char* const KEYNAMES[KEYS] = {"key", "savekey", "loadkey"};
 static std::string g_keyName[KEYS] = {"T", "F5", "F9"};
 static int g_borderless; // 2: the game filled the screen before
 
-static std::string Kept(const char* key, const char* def) {
+static std::string Kept(const char* key, const char* def, const char* section = "coop") {
     char v[64];
-    CoopIniString("coop", key, def, v, sizeof v);
+    CoopIniString(section, key, def, v, sizeof v);
     v[strcspn(v, " \t;")] = 0; // a remark on the same line
     return v;
 }
@@ -111,12 +112,14 @@ static void ShowSettings() {
     SetDvar("coop_online", atoi(g_online.c_str()) ? "yes" : "no");
     SetDvar("coop_bleedout", atoi(g_bleed.c_str()) ? (g_bleed + " seconds").c_str() : "never");
     for (int k = 0; k < KEYS; k++) SetDvar((std::string("coop_") + KEYNAMES[k]).c_str(), g_keyName[k].c_str());
+    SetDvar("coop_report", g_report == "off" ? "no" : "yes");
     SetDvar("coop_borderless", !g_borderless ? "no" : g_windowed ? "yes" : "at next start");
 }
 
 static void LoadSettings() {
     g_online = Kept("online", "1");
     g_bleed = Kept("bleedout", "45");
+    g_report = Kept("report", "ask", "crash");
     g_borderless = atoi(Kept("borderless", "0").c_str());
     if (!isdigit((u8)g_bleed[0])) g_bleed = "45";
     for (int k = 0; k < KEYS; k++) SetKey(k, ""); // so that the old ones are in nobody's way
@@ -167,6 +170,9 @@ static void Change(const std::string& what) {
         g_bleed = std::to_string(next);
         CoopIniWrite("coop", "bleedout", g_bleed.c_str());
         SetBleedout(next);
+    } else if (what == "report") {
+        g_report = g_report == "off" ? "ask" : "off";
+        CoopIniWrite("crash", "report", g_report.c_str());
     } else if (what == "borderless") {
         ChangeWindow();
     } else if (k < KEYS) {
@@ -201,13 +207,15 @@ static void CoopMenu() {
         SetDvar("coop_join", to);
         SetDvar("coop_status", "");
         SetDvar("coop_invite", "");
+        SetDvar("coop_notice", "");
         LoadSettings();
         return;
     }
     std::string what = DvarText("coop_do");
     bool change = what == "online" || what == "bleedout" || what == "key" || what == "savekey" || what == "loadkey" ||
-                  what == "borderless";
-    if (change) SetDvar("coop_do", "");
+                  what == "borderless" || what == "report";
+    if (change || what == "bug") SetDvar("coop_do", "");
+    if (what == "bug") ReportBug();
     static bool window = g_windowed;
     if (window != g_windowed) {
         window = g_windowed;
@@ -262,6 +270,7 @@ static void Links() {
 
 void CoopFrame() {
     CoopMenu();
+    BugFrame();
     if (!g_host && !g_guest) return;
     EndLate();
     Links();

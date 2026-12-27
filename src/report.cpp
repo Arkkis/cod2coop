@@ -1,11 +1,17 @@
-// A crash or a freeze leaves a text file beside the game: where it happened and the last lines of the log. Nothing is
-// sent anywhere, and names of users and network addresses are left out.
+// A crash or a freeze leaves a text file beside the game: where it happened and the last lines of the log, without names
+// of users and network addresses. It also writes the [COOP] lines into the log that the GTA mods' crash watcher
+// (core/src/crashwatch.cpp) reads: a second process, which shows the player a report and sends it only if they say so.
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <tlhelp32.h>
+#include "../core/src/game.h"
 #include <algorithm>
 #include <ctype.h>
 #include <stdarg.h>
+
+void CrashWatchStart(const char* log); // core/src/crashwatch.cpp
+const GameInfo gameInfo = {"Call of Duty 2"}; // of core/, which needs no more than the name here
 
 static const int LINES = 40, LINESZ = 240, STACK = 4000;
 static const int FROZEN = 30; // seconds
@@ -108,6 +114,30 @@ static void Place(const CONTEXT& x, const u32* stack, int n) {
     }
 }
 
+// An address as the reports have it: asi+ is this DLL, a bare number the game.
+static int Short(char* out, int size, u32 at) {
+    extern IMAGE_DOS_HEADER me __asm__("___ImageBase");
+    static const u32 base = (u32)&me, length = ((IMAGE_NT_HEADERS*)(base + me.e_lfanew))->OptionalHeader.SizeOfImage;
+    return at - base < length ? snprintf(out, size, "asi+%x", at - base) : snprintf(out, size, "%08x", at);
+}
+
+// One line for the log: what, where, the registers and the calls.
+static void Line(const char* what, const CONTEXT& x, const u32* stack, int n) {
+    char b[1000], w[MAX_PATH + 16], one[16];
+    int k = snprintf(b, 200, "%s at ", what);
+    k += Short(b + k, 16, x.Eip);
+    Where(x.Eip, w, sizeof w);
+    k += snprintf(b + k, 400, " (%.80s) eax %lx ebx %lx ecx %lx edx %lx esi %lx edi %lx ebp %lx esp %lx, stack:", w,
+                  x.Eax, x.Ebx, x.Ecx, x.Edx, x.Esi, x.Edi, x.Ebp, x.Esp);
+    for (int i = 0; i < n && k < 900; i++) {
+        u32 v = stack[i];
+        bool game = v > 0x401000 && v < 0x56a000;
+        Short(one, sizeof one, v);
+        if (game || *one == 'a') k += snprintf(b + k, sizeof b - k, " %s", game ? one + 2 : one);
+    }
+    Log("[COOP] %s", b);
+}
+
 static void Save(const char* name) {
     Add("the last lines of the log:\r\n");
     for (int i = LINES, at = g_line; i > 0; i--)
@@ -129,7 +159,11 @@ static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
         if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters > 1)
             Add(" %s %lx", r.ExceptionInformation[0] ? "writing" : "reading", (DWORD)r.ExceptionInformation[1]);
         Add(", %s thread\r\n", GetCurrentThreadId() == g_mainId ? "main" : "another");
-        Place(*e->ContextRecord, stack, CopyStack(e->ContextRecord->Esp, stack));
+        int n = CopyStack(e->ContextRecord->Esp, stack);
+        char what[32];
+        snprintf(what, sizeof what, "CRASH %08lx", r.ExceptionCode);
+        Line(what, *e->ContextRecord, stack, n);
+        Place(*e->ContextRecord, stack, n);
         Save("coop-crash.txt");
     }
     return g_before ? g_before(e) : EXCEPTION_CONTINUE_SEARCH;
@@ -138,6 +172,10 @@ static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
 // The game gives up by itself and says why.
 void ReportFatal(const char* text) {
     if (InterlockedExchange(&g_busy, 1)) return;
+    std::string one = text;
+    for (char& c : one)
+        if ((u8)c < 32) c = ' ';
+    Log("[COOP] CRASH fatal: %.800s", one.c_str());
     Begin("The game stopped with an error.");
     Add("%.2000s\r\n", text);
     Save("coop-crash.txt");
@@ -161,6 +199,7 @@ static void Frozen() {
     int n = GetThreadContext(g_main, &x) ? CopyStack(x.Esp, stack) : 0;
     ResumeThread(g_main);
     if (InterlockedExchange(&g_busy, 1)) return;
+    Line("HANG: the picture has stood still for 30 s; the main thread", x, stack, n);
     Begin("The game stood still for 30 seconds. A very long load can look the same.");
     Place(x, stack, n);
     Save("coop-freeze.txt");
@@ -170,28 +209,57 @@ static void Frozen() {
 // Counts its own turns, not the clock: a PC that slept is no freeze.
 static DWORD WINAPI Watch(void*) {
     LONG was = 0;
+    bool said = false;
     for (int still = 0;; Sleep(1000)) {
         LONG now = g_beat;
         if (now != was) {
-            if (still > FROZEN) Log("the game goes on after standing still");
+            if (said) Log("[COOP] HANG over: the game goes on after %d s", still);
+            said = false;
             still = 0;
             was = now;
         } else if (was && ++still == FROZEN) {
             bool hung = true;
             EnumWindows(Ours, (LPARAM)&hung);
             if (hung) {
-                Log("the game stands still");
                 Frozen();
+                said = true;
             } else
                 still = 0;
         }
     }
 }
 
-void ReportInit() {
+// The other mods beside the game, by file name in the report.
+static void Modules() {
+    char win[MAX_PATH], p[MAX_PATH];
+    int n = GetWindowsDirectoryA(win, sizeof win);
+    HMODULE self = 0;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (char*)Modules, &self);
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
+    if (s == INVALID_HANDLE_VALUE) return;
+    MODULEENTRY32 m = {};
+    m.dwSize = sizeof m;
+    for (BOOL ok = Module32First(s, &m); ok; ok = Module32Next(s, &m)) {
+        snprintf(p, sizeof p, "%s", m.szExePath);
+        if (m.hModule != GetModuleHandleA(0) && m.hModule != self && _strnicmp(p, win, n)) Log("[COOP] module: %s", p);
+    }
+    CloseHandle(s);
+}
+
+void ReportEnd() {
+    Log("[COOP] process exits normally");
+}
+
+void ReportInit(const char* log) {
+    Log("[COOP] log started, version " MOD_VERSION ", build " __DATE__ " " __TIME__ ", 0 ms after the process started");
+    Log("[COOP] asi loaded into %s 1.3", gameInfo.name);
+    Modules();
     g_mainId = GetCurrentThreadId();
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);
     g_before = SetUnhandledExceptionFilter(Crashed);
     if (HANDLE t = CreateThread(0, 65536, Watch, 0, 0, 0)) CloseHandle(t);
+    Log("[COOP] crash watch on");
+    CrashWatchStart(log);
 }

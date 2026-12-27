@@ -5,7 +5,7 @@
 #define G(T, a) (*(T*)(a))
 
 // ---- main.cpp: log and patches
-void Log(const char* f, ...);
+void Log(const char* f, ...); // a line that begins with [COOP] is for the crash reports and gets no time
 bool Poke(u32 a, const void* p, int n);
 void* Hook(u32 a, void* to, int n, const char* expect); // returns a trampoline to the original
 bool HookCall(u32 site, void* to);
@@ -14,15 +14,17 @@ void Imm(u32 a, u32 was, u32 to); // replaces a number inside an instruction
 extern bool g_windowed;            // the picture is in a window
 void Borderless(bool on);         // the window covers the screen, without a frame
 
-// ---- report.cpp: a text file after a crash or a freeze
-void ReportInit();
+// ---- report.cpp: a text file after a crash or a freeze, and the lines that the crash report is made from
+#define MOD_VERSION "0.1.0"
+void ReportInit(const char* log);
+void ReportEnd(); // the game closes as it should
 void ReportLine(const char* s); // of the log
 void ReportBeat();              // the game is alive
 void ReportFatal(const char* text);
 
 // ---- engine.cpp
 typedef int(__cdecl* FileIO)(void*, int, int);
-void EngineInit();
+void EngineInit(const char* log);
 void Cmd(const char* s); // a console command
 
 // ---- coop.cpp

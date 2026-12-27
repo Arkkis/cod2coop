@@ -28,13 +28,18 @@ It finds the game through Steam's library list, checks that it is the version th
 - Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.
 - Only the host can restart the mission or load a save; the friend's game says so.
 - Both need the same version of the mod; the Co-op page says so if they differ.
+- **Report bug** on the Co-op page (Escape opens the menu during a mission) shows your log in a window of its own, where you can write what went wrong. **Send** sends it.
+  The other player is then told: if they press **Report bug** within five minutes, their log goes with yours.
 - To play alone again, restart the game.
 
 Every setting is on the Co-op page: the invite code, the time until a downed player is back, the co-op, save and load keys (a letter, a digit or F1 to F12),
-and a window without a frame that fills the screen.
+a window without a frame that fills the screen, and whether you are asked to send a report after a crash.
 The page keeps them in `d3d9.ini` beside the game.
 
 Hosting asks the router to open the port (UPnP) and uses a code server for the invite code.
+
+Reports go to `crash.arkkis.com`, and only when you press **Send**. A report holds the log, the versions of the game, the mod and Windows, the names of other mods, and your note.
+User and computer names, network addresses, mail addresses and links are taken out first; the window shows exactly what is sent.
 
 ## Troubleshooting
 Everything named here is beside the game (Steam: right-click the game, **Manage**, **Browse local files**).
@@ -43,7 +48,8 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
 - **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router, or use a VPN such as Tailscale or ZeroTier.
 - **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
 - **The page says that the versions differ**: install the same `cod2coop.zip` on both PCs.
-- **The game crashed or froze**: `coop-crash.txt` or `coop-freeze.txt` says where. Send it with `coop.log` and `coop-net.log` from both PCs. Addresses and user names are left out of the two reports, but not out of the logs.
+- **The game crashed or froze**: a window asks whether to send a report, once the game has ended. `coop-crash-report.txt` keeps a copy; `coop-crash.txt` or `coop-freeze.txt` says where it happened.
+  If you send logs by hand (`coop.log`, `coop-net.log`, `coop.prev.log` from the game before), names and addresses are still in them.
 
 ## Build
 `git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`.
@@ -54,12 +60,13 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
 - `src/host.cpp`: player 2 in the host's game, their inputs, and the stream. `src/playback.cpp`: the guest plays it live and sends its inputs.
 - On the host: `src/place.cpp` where player 2 stands and rides, `src/health.cpp` hits, going down and helping up, `src/lag.cpp` player 2's shots land where they saw the target, up to 250 ms ago, `src/scripts.cpp` the mission's scripts for two players, `src/checkpoint.cpp` saves and restarts, `src/body.cpp` the players' bodies and weapons, `src/settings.cpp` game settings the mission changes.
 - On both: `src/sound.cpp` what each player hears.
-- `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/report.cpp`: crash and freeze reports. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
+- `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/report.cpp`: crash and freeze reports. `src/bugreport.cpp`: Report bug; the window and the sending are `core/src/crashwatch.cpp`. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
 
 ## Test
 - `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission. Ends with PASS, or FAIL and why (`tools/check.py`): a crash, a short run, a lost link, or a guest
   whose place, health, weapon or objectives differ from the host's.
 - `COOP_SIMLAG=ms[,jitter]`, `COOP_SIMLOSS=percent`, `COOP_SIMRATE=bytes per second`, `COOP_SIMSTALL=every,length` in ms: a bad line, set for each side.
+- `COOP_CRASHURL=http://127.0.0.1:PORT/v1/report` turns the reports on in a test, for a `core/server/crashd.py` of your own; without it a test sends none.
 - `tests/frametest.cpp`: the frame packer on frames recorded with `COOP_DUMP=file`, also damaged ones.
 
 MIT licence. zlib (`third_party/zlib`) has its own. No game files are included.

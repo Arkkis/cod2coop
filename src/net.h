@@ -1,6 +1,7 @@
 // The link between the two games: what the engine side (coop.cpp) hands over and gets back. The network itself runs on
 // its own thread (net.cpp).
 #pragma once
+#include <string>
 #include <vector>
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -65,4 +66,7 @@ void NetSendFrame(Frame& f);                          // host: may be lost
 void NetSendInput(const u8* cmd);                     // guest
 bool NetNextInput(u8* cmd);                           // host
 bool NetNextRec(NetRec& r, u32& skipped); // guest: the next record; frames older than the newest three are skipped
+void NetSendBug(const std::string& id);                // to the other game: its player may add their log to this report
+bool NetTakeBug(std::string& id);                      // from the other game
+u32 NetLinkNo();                                       // which link this is; 0: none
 void NetBye();                            // tells the other side at once that this game is closing

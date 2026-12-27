@@ -120,6 +120,11 @@ bool TakeTag(const char* name, const char* value); // from the host
 void DrawTags();
 void HookTags();
 
+// ---- bugreport.cpp: Report bug on the Co-op page
+void ReportBug();
+void BugFrame(); // each frame, menus too
+extern std::string g_notice; // for this player only, drawn for a while
+
 // ---- settings.cpp: settings and aim names that the guest is told of
 u32 Dvar(const char* name); // the game's setting, or 0
 void TakeValue(const Bytes& b);

@@ -30,7 +30,7 @@ itemDef { name coop text "Co-op" type ITEM_TYPE_BUTTON style WINDOW_STYLE_EMPTY 
     "280 " #y " 50 18\ntextalign 0 textalignx 4 textaligny 14 forecolor UI_BUTTON_TEXT_COLOR visible 1" show           \
     " mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; setdvar coop_do " what "; } }\n"
 static const char kPage[] =
-    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 80 340 316\n"
+    "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 70 340 348\n"
     "focusColor GLOBAL_FOCUSED_COLOR style "
     "WINDOW_STYLE_FILLED border 1 bordercolor .5 .5 .5 .5 backcolor .08 .08 .06 1 popup onESC { close coop_popmenu; }\n"
     "itemDef { name head text \"Co-op\" style 0 textscale HEADER_SIZE textstyle ITEM_TEXTSTYLE_SHADOWED rect 20 8 300 "
@@ -54,7 +54,7 @@ static const char kPage[] =
                                                      LINE("text \"The host's mission opens here by itself.\"", 60, .22,
                                                           SHOW("\"guest\"")) LINE("dvar \"coop_status\"", 92, .22,
                                                                                   SHOW("\"host\";\"guest\""))
-                                                         LINE("text \"To play alone again, restart the game.\"", 258,
+                                                         LINE("text \"To play alone again, restart the game.\"", 272,
                                                               .2, SHOW("\"host\";\"guest\""))
                                                              LINE(
                                                                  "text \"Without a code: a host on this network whose "
@@ -75,22 +75,21 @@ static const char kPage[] =
                                                                                  "Key to load the last save:", 216,
                                                                                  SHOW("\"none\";\"host\""))
                                                                              SETTING("borderless",
-                                                                                     "Window without a frame:", 234, "")
-                                                                                 BUTTON("close", "Close", 125, 282, "",
+                                                                                     "Window without a frame:", 234, "") SETTING("report", "After a crash, ask to send a report:", 252, "")
+ LINE("dvar \"coop_notice\"", 290, .2, "") BUTTON("bug", "Report bug", 60, 314, "", "setdvar coop_do bug;")
+                                                                                 BUTTON("close", "Close", 190, 314, "",
                                                                                         "close coop_popmenu;") "}\n";
 
-static int g_file;
-static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1;
+static int g_file, g_length; // the open ui/main.menu and its own length
+static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1, ROOM = 0x7fff; // the game reads a menu into 0x8000 bytes
 
 int __cdecl MenuOpen(const char* name, int* h, int a, int b) { // the game opens a menu file
     int n = ((int(__cdecl*)(const char*, int*, int, int))0x41cda0)(name, h, a, b);
     g_file = 0;
-    if (*h && n > 0 && (!_stricmp(name, "ui/main.menu") || !_stricmp(name, "ui\\main.menu"))) {
-        if (n + EXTRA < 0x8000) {
-            g_file = *h;
-            n += EXTRA;
-        } else
-            Log("no room for the co-op page");
+    if (*h && n > 0 && n < ROOM && (!_stricmp(name, "ui/main.menu") || !_stricmp(name, "ui\\main.menu"))) {
+        g_file = *h;
+        g_length = n;
+        n = n + EXTRA < ROOM ? n + EXTRA : ROOM;
     }
     return n;
 }
@@ -98,17 +97,21 @@ int __cdecl MenuOpen(const char* name, int* h, int a, int b) { // the game opens
 bool MenuRead(char* p, int n, int h, FileIO read) {
     if (!g_file || h != g_file) return false;
     g_file = 0;
-    int k = n - EXTRA;
-    read(p, k, h);
-    std::string s(p, k);
+    std::string whole(g_length, ' '), s;
+    read(&whole[0], g_length, h);
+    // without its indents there is room for our page
+    for (size_t i = 0; i < whole.size(); i++)
+        if (!strchr(" \t\r", whole[i]) || (!s.empty() && s.back() != '\n' && whole[i] != '\r')) s += whole[i];
     size_t quit = s.find("open quit_popmenu"), at = quit == s.npos ? quit : s.find("itemDef", quit), end = s.rfind('}');
-    if (at == s.npos || end == s.npos || end < at) {
+    if (at == s.npos || end == s.npos || end < at)
         Log("ui/main.menu is not the known one: no co-op page");
-        memset(p + k, ' ', EXTRA);
-        return true;
+    else if ((int)s.size() + EXTRA > n)
+        Log("no room for the co-op page");
+    else {
+        s.insert(end, kPage);
+        s.insert(at, kItem);
     }
-    s.insert(end, kPage);
-    s.insert(at, kItem);
+    s.resize(n, ' ');
     memcpy(p, s.data(), n);
     return true;
 }

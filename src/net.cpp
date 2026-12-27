@@ -18,7 +18,7 @@ extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);
 void Log(const char* f, ...);
 
 static const u32 MAGIC = 0x32444f43; // "COD2"
-static const u32 PROTO = 3;          // raised whenever the two sides would no longer understand each other
+static const u32 PROTO = 4;          // raised whenever the two sides would no longer understand each other
 
 enum { HELLO = 1, WELCOME, PART, REL, INP, KEEP, BYE };
 
@@ -193,6 +193,23 @@ bool NetNextRec(NetRec& r, u32& skipped) {
     return false;
 }
 
+static std::string g_bug; // the other player's report, or ""
+
+void NetSendBug(const std::string& id) {
+    NetSendReliable('B', Bytes(id.begin(), id.end()));
+}
+
+bool NetTakeBug(std::string& id) {
+    std::lock_guard<std::mutex> l(g_mx);
+    id.swap(g_bug);
+    g_bug.clear();
+    return !id.empty();
+}
+
+u32 NetLinkNo() {
+    return NetUp() ? (u32)g_linkNo : 0;
+}
+
 static std::atomic<bool> g_running;
 
 void NetBye() {
@@ -289,6 +306,7 @@ static void LinkUp(const sockaddr_in& from, u32 conn, u32 now) {
     g_half.clear();
     std::lock_guard<std::mutex> l(g_mx);
     g_recs.clear();
+    g_bug.clear();
     g_inputs.clear();
     g_rel.clear();
     g_mine.clear();
@@ -379,7 +397,12 @@ static bool TakeMessage() {
     }
     g_msgsIn++;
     std::lock_guard<std::mutex> k(g_mx);
-    g_recs.push_back({(char)type, d});
+    if (type != 'B') {
+        g_recs.push_back({(char)type, d});
+        return true;
+    }
+    std::string id(d.begin(), d.end());
+    if (id.size() == 16 && id.find_first_not_of("0123456789abcdef") == id.npos) g_bug = id;
     return true;
 }
 

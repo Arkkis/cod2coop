@@ -14,6 +14,8 @@ cd "$r/game" || exit 1
 mkdir -p main/players/coop; printf coop > main/players/active.txt; [ -f main/players/coop/config.cfg ] || printf 'seta com_introPlayed "1"\nseta com_recommendedSet "1"\nseta r_fullscreen "0"\nseta r_mode "1280x720"\nseta com_maxfps "60"\n' > main/players/coop/config.cfg
 # test runs are silent; COOP_SOUND=1 turns the sound on
 if [ -z "$COOP_SOUND" ]; then sed -i '/snd_volume/d' main/players/coop/config.cfg; echo 'seta snd_volume "0"' >> main/players/coop/config.cfg; set -- +set snd_volume 0 "$@"; else sed -i '/snd_volume/d' main/players/coop/config.cfg; fi
+# no crash window and nothing to the real server; COOP_CRASHURL= is a crashd.py of the test's own (core/server)
+touch d3d9.ini; sed -i 's/\r$//; /^\[crash\]$/d; /^report=/d; /^url=/d' d3d9.ini; printf '[crash]\nreport=%s\nurl=%s\n' "$([ -n "$COOP_CRASHURL" ] && echo ask || echo off)" "${COOP_CRASHURL:-http://127.0.0.1:9/}" >> d3d9.ini
 rm -f coop.log main/console.log __CoD2SP_s # the last one is the "did not close properly" marker, which opens a dialog
 if [ -n "$VIDEO" ]; then # raw frames go through a pipe to ffmpeg
 	rm -f video.raw; mkfifo video.raw; export COOP_VIDEO=video.raw

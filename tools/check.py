@@ -14,7 +14,7 @@ for who in ("host", "guest"):
     for l in log:
         if m := re.match(r"(\d+) ", l):
             times.append(int(m[1]))
-        if re.search(r"crash|exception|bytes differ|value at \w+ differs|is not at|not a call|nothing received|does not unpack|snapshot too long", l, re.I):
+        if re.search(r"crash(?! watch)|exception|bytes differ|value at \w+ differs|is not at|not a call|nothing received|does not unpack|snapshot too long", l, re.I):
             bad.append(f"{who}: {l}")
         if m := STATE.search(l):
             t = int(m[1])

@@ -158,14 +158,14 @@ static int WINAPI hMessageBox(HWND, const char* t, const char* c, UINT f) {
     return (f & 0xF) == MB_OK ? IDOK : IDNO;
 }
 
-void EngineInit() {
+void EngineInit(const char* log) {
     if (u32 mb = (u32)GetProcAddress(GetModuleHandleA("user32.dll"), "MessageBoxA")) {
         u8 j[5] = {0xE9};
         *(int*)(j + 1) = (int)hMessageBox - (int)(mb + 5);
         Poke(mb, j, 5);
     }
     AddVectoredExceptionHandler(1, Veh);
-    ReportInit();
+    ReportInit(log);
     oWrite = (FileIO)Hook(0x41d550, (void*)hWrite, 5, "\x53\x8b\x5c\x24\x10");
     oRead = (FileIO)Hook(0x41d480, (void*)hRead, 5, "\x51\x8b\x44\x24\x10");
     oFrame = (void(__cdecl*)())0x42ed20;
