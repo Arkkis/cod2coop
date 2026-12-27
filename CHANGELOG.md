@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.2
+
 - The mod also works with a disc version of the game, 1.3, when its program holds the same code as Steam's.
 - The guest's picture no longer stands still when shots are fired: 0.1.0 and 0.1.1 refused every frame with a shot or a hit in it.
 - The guest's game no longer runs a mission by itself for a moment when a film begins, which could crash it.
