@@ -88,7 +88,18 @@ void HookLag();
 void TouchPlace(u32 trig, int n); // player n stands in this trigger
 void Places();                    // each server frame
 void JoinSound();
+bool TakeSound(const char* name, const char* value); // from the host
+void GuestSong();                                    // guest: each frame of a level that is ready
+void LateEcho();
 void HookSound();
+
+// ---- ambient.cpp: the random sounds of the place where each player is
+void AmbientFresh(); // a new mission or a checkpoint
+void AmbientJoin();
+void AmbientEnter(int n, const std::string& in);
+bool AmbientLoop(int ent, const char* alias, const std::string& now); // the mission plays one
+bool AmbientSilent(int ent);
+void Ambients(); // each server frame
 
 // ---- tag.cpp: the other player's name, markers and the co-op key
 static const u32 KEYBIT = 0x40000000; // the guest's co-op key among the buttons of a command

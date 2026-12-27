@@ -338,7 +338,10 @@ void GuestFrame() {
     PlayAgain();
     Begin();
     Notices();
-    if (g_connState == 4 && g_demoPlaying && !g_quick && G(u32, 0xf5bd28)) LateTexts();
+    if (g_connState == 4 && g_demoPlaying && !g_quick && G(u32, 0xf5bd28)) {
+        LateTexts();
+        GuestSong();
+    }
     if (NetUp()) SendInputs();
 }
 

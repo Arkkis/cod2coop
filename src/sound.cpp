@@ -1,11 +1,11 @@
 // What each player hears: the other player's weapon and steps, music, the echo and background of a place.
 #include "coop.h"
+#include <windows.h>
 #include <map>
 
 // ---- the other player's shots and steps come from where they are: both games would play them as one's own
 extern "C" {
 void EventEntry();
-void MusicEntry();
 void EchoEntry();
 void SoundEntry1();
 void SoundEntry2();
@@ -19,20 +19,112 @@ void __cdecl PlayEvent(u32 event, u32 cent) {
     if (other && G(u8, cent + 0xa0) == 2) G(u8, cent + 0xa0) = 1;
 }
 
-// ---- music
-// The host's own music goes on when the guest is told to start it.
-bool __cdecl ForGuest() {
-    return g_host && G(int, 0x6c0280) > 2 && !strcmp(G(const char*, 0x6bb680 + 8), "guest");
-}
 }
 
-static void Music() {
-    u32 a = 0, slot = 0x20, f = 0x49f3f0;
+// ---- music: both games start it when the mission does. The host also says what plays and where it is, for a guest
+// whose game was loading.
+static const int MUSIC = 0x20; // the game's channel
+typedef void(__stdcall* StreamAt)(u32, int* length, int* now);
+typedef void(__stdcall* StreamTo)(u32, int ms);
+
+static bool Playing() {
+    u32 a = 0, slot = MUSIC, f = 0x49f3f0;
     __asm__ volatile("call *%2" : "+a"(a), "+S"(slot), "+r"(f) : : "ecx", "edx", "memory", "cc");
-    u32 alias = G(u32, 0x793dc0 + 0x20 * 0x50 + 0x20);
-    if ((a & 0xff) || !alias) return;
-    Tell((std::string("mu_play ") + G(const char*, alias) + " guest").c_str());
-    Log("music %s", G(const char*, alias));
+    return !(a & 0xff);
+}
+
+static std::string Song() {
+    u32 alias = G(u32, 0x793dc0 + MUSIC * 0x50 + 0x20);
+    if (!alias || !Playing() || G(float, 0x793ce4) < 0) return ""; // nothing, or it fades out
+    return G(const char*, alias);
+}
+
+static int SongAt(int* length) {
+    int now = 0;
+    *length = 0;
+    G(StreamAt, 0x56a35c)(G(u32, 0xf48a10 + MUSIC * 4), length, &now);
+    return now;
+}
+
+static void TellSong(bool always) {
+    static std::string told;
+    std::string song = Song();
+    if (song == told && !always) return;
+    told = song;
+    int length;
+    int at = song.empty() ? 0 : SongAt(&length);
+    SendValue("music", std::to_string(at) + " " + std::to_string(g_time) + " " + song);
+}
+
+// Guest
+static std::string g_song, g_lateEcho;
+static int g_songAt, g_songTime; // where it was, and when in the mission
+static DWORD g_songTick;
+
+bool TakeSound(const char* name, const char* value) {
+    if (!strcmp(name, "echo")) {
+        g_lateEcho = value;
+        return true;
+    }
+    if (strcmp(name, "music")) return false;
+    int n = 0;
+    if (sscanf(value, "%d %d %n", &g_songAt, &g_songTime, &n) < 2) return true;
+    g_song = value + n;
+    g_songTick = GetTickCount();
+    return true;
+}
+
+// Each frame of a level that is ready. The mission's own command comes about now too, so give it a moment.
+void GuestSong() {
+    if (g_song.empty() || GetTickCount() - g_songTick < 500) return;
+    std::string song;
+    song.swap(g_song);
+    if (Song() != song) {
+        u32 a = (u32)song.c_str(), f = 0x401e20;
+        __asm__ volatile("call *%1" : "+a"(a), "+r"(f) : : "ecx", "edx", "memory", "cc");
+        if (!a) return;
+        u32 zero = 0, stop = 0x442fb0, start = 0x443030;
+        __asm__ volatile("pushl $0\n call *%1\n addl $4,%%esp"
+                         : "+D"(zero), "+S"(stop) : : "eax", "ecx", "edx", "memory", "cc");
+        __asm__ volatile("pushl $1\n call *%1\n addl $4,%%esp"
+                         : "+a"(a), "+S"(start) : : "ecx", "edx", "memory", "cc");
+        if (!Playing()) return;
+    }
+    int length, now = SongAt(&length), since = G(int, 0xf708dc) - g_songTime;
+    if (since < 0 || since > 60000) since = GetTickCount() - g_songTick;
+    if (length <= 0) return;
+    int want = (g_songAt + since) % length;
+    if (abs(want - now) < 1000) return;
+    G(StreamTo, 0x56a3a8)(G(u32, 0xf48a10 + MUSIC * 4), want);
+    Log("music %s from %d ms, was at %d", song.c_str(), want, now);
+}
+
+// Guest: the echo that was set while the level was loading.
+void LateEcho() {
+    if (g_lateEcho.empty()) return;
+    std::vector<std::string> word = {"rever2"};
+    bool quoted = false, open = false;
+    for (char c : g_lateEcho) {
+        if (c == '"') quoted = !quoted;
+        else if (c == ' ' && !quoted) open = false;
+        else {
+            if (!open) word.push_back("");
+            open = true;
+            word.back() += c;
+        }
+    }
+    u32 count = G(u32, 0x6c0280), kept[8];
+    if (word.size() > 8) return;
+    for (u32 i = 0; i < word.size(); i++) {
+        kept[i] = G(u32, 0x6bb680 + i * 4);
+        G(u32, 0x6bb680 + i * 4) = (u32)word[i].c_str();
+    }
+    G(u32, 0x6c0280) = word.size();
+    ((void(__cdecl*)())0x4a6ad0)(); // the host's command
+    for (u32 i = 0; i < word.size(); i++) G(u32, 0x6bb680 + i * 4) = kept[i];
+    G(u32, 0x6c0280) = count;
+    Log("late echo%s", g_lateEcho.c_str());
+    g_lateEcho.clear();
 }
 
 // ---- echo and background sound, by the place where each player is
@@ -94,6 +186,7 @@ static void SetEcho(int n, const std::string& echo) {
     std::string s = n ? "rever2" + echo : "reverb" + echo;
     if (echo.empty()) s = (n ? "deactivatereverc " : "deactivatereverb ") + std::to_string(g_priority) + " 2";
     if (!n || g_joined) Send(0, s.c_str());
+    if (n && g_joined) SendValue("echo", echo);
 }
 
 static void Fresh() {
@@ -106,6 +199,7 @@ static void Fresh() {
     g_lastTime = g_time;
     memset(g_touched, 0, sizeof g_touched);
     memset(g_volume, 0, sizeof g_volume);
+    AmbientFresh();
     std::string s = Str(ConfigStr(3)), in = Now();
     size_t a = s.find("n\\"), b = s.find("\\t\\");
     for (int n = 0; n < 2; n++) {
@@ -164,8 +258,10 @@ extern "C" void __cdecl Echo(u32 client, const char*, const char* s) {
         g_echo[n] = echo;
         if (!n)
             Send(client, s);
-        else if (g_joined)
+        else if (g_joined) {
             Send(0, (echo.empty() ? "deactivatereverc" + std::string(number ? number : " 0 0") : "rever2" + echo).c_str());
+            SendValue("echo", echo);
+        }
     }
 }
 
@@ -179,6 +275,7 @@ void TouchPlace(u32 trig, int n) {
     g_touched[n][t] = g_time;
     if (last && g_time - last < 200) return;
     std::string in = volume ? "interior" : Text(ObjectOf(t), "ambient");
+    if (!in.empty()) AmbientEnter(n, in);
     if (!strcmp(Str(TargetName(trig)), "snd_amb_switch"))
         in = Text(ObjectOf(t), "script_noteworthy") == "inside" ? "interiorbattle" : "exteriorbattle";
     if (!in.empty()) Enter(n, in);
@@ -188,20 +285,26 @@ void Places() {
     for (int n = 0; n < 2; n++)
         if (g_volume[n] && g_time - g_volume[n] > 200) {
             g_volume[n] = 0;
+            AmbientEnter(n, "exterior");
             Enter(n, "exterior");
         }
+    Fresh();
+    Ambients();
+    if (g_joined) TellSong(false);
 }
 
 // The guest comes in beside the host and hears what they hear.
 void JoinSound() {
     Fresh();
-    Music();
+    TellSong(true);
+    AmbientJoin();
     g_in[1] = g_in[0];
     g_track[1] = g_track[0];
     g_echo[1] = g_echo[0];
     std::string s = Str(ConfigStr(3));
     ((void(__cdecl*)(int, const char*))0x448b80)(5, s.c_str());
     if (!g_echo[1].empty()) Tell(("rever2" + g_echo[1]).c_str());
+    SendValue("echo", g_echo[1]);
 }
 
 // ---- sounds that the mission plays where the host stands, for "the player": the guest hears them beside themselves
@@ -221,31 +324,30 @@ static Method oPlay[2];
 
 template <int I>
 static void __cdecl hPlay(u32 ref) {
-    if (g_joined && !(ref >> 16) && G(u32, g_argTop + 4) == 2) {
+    if (!(ref >> 16) && G(u32, g_argTop + 4) == 2) {
         const char* s = Str(G(u32, g_argTop));
         u32 e = Ent(ref);
-        if (ForPlayer(s) && Type(e) != SOLDIER && Near(Origin(e), Origin(E0), 48)) TellSound(s);
+        bool random = (!_strnicmp(s, "elm_", 4) || !strcmp(s, "null")) && (Fresh(), AmbientLoop(ref, s, Now()));
+        if (!random && g_joined && ForPlayer(s) && Type(e) != SOLDIER && Near(Origin(e), Origin(E0), 48)) TellSound(s);
     }
     oPlay[I](ref);
 }
 
-// The guest's game leaves out the one at the host.
+// The guest's game leaves out the one at the host; the host's game leaves out random sounds that are not for them.
 extern "C" bool __cdecl Twice(const char* alias, u32 n, const float* at) {
+    if (g_host) return AmbientSilent(n);
     return g_guest && alias && at && ForPlayer(alias) && n < 1024 && G(u8, 0xf7eaf8 + n * 0x184 + 0xa0) != SOLDIER &&
            Near(at, (float*)0xf7ec40, 100);
 }
 
 #define SOUND_ENTRY(name, to)                                                                                          \
     ".globl _" name "\n_" name ":\n"                                                                                   \
-    " pushl 8(%esp)\n pushl 8(%esp)\n pushl %eax\n"                                                                    \
-    " call _Twice\n testb %al,%al\n popl %eax\n leal 8(%esp),%esp\n"                                                   \
-    " jne 1f\n pushl $" to "\n1:\n ret\n"
+    " pushl %eax\n pushl 12(%esp)\n pushl 12(%esp)\n pushl %eax\n"                                                  \
+    " call _Twice\n testb %al,%al\n leal 12(%esp),%esp\n popl %eax\n"                                               \
+    " jne 1f\n pushl $" to "\n ret\n1:\n movl $3000,%eax\n ret\n" /* its length */
 
 __asm__(".globl _EventEntry\n_EventEntry:\n"
         " pushl %ecx\n pushl %eax\n call _PlayEvent\n addl $8,%esp\n ret\n"
-        ".globl _MusicEntry\n_MusicEntry:\n"
-        " pushl %eax\n call _ForGuest\n testb %al,%al\n popl %eax\n"
-        " jne 1f\n pushl $0x443030\n1:\n ret\n"
         ".globl _EchoEntry\n_EchoEntry:\n"
         " pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _Echo\n addl $12,%esp\n ret\n"
         SOUND_ENTRY("SoundEntry1", "0x4a3610")
@@ -253,9 +355,9 @@ __asm__(".globl _EventEntry\n_EventEntry:\n"
 
 void HookSound() {
     for (u32 c : {0x4ba61c, 0x4bb889, 0x4bb92e}) HookCall(c, (void*)EventEntry);
+    for (u32 c : {0x4bb60d, 0x4bb697}) HookCall(c, (void*)SoundEntry1);
+    for (u32 c : {0x4bb640, 0x4bb69e}) HookCall(c, (void*)SoundEntry2);
     if (g_guest) {
-        for (u32 c : {0x4bb60d, 0x4bb697}) HookCall(c, (void*)SoundEntry1);
-        for (u32 c : {0x4bb640, 0x4bb69e}) HookCall(c, (void*)SoundEntry2);
         // the guest's own echo and background, beside the host's
         Imm(0x4a6fcf, 0x5758f4, (u32) "rever2");
         Imm(0x4a6ff0, 0x57f5d0, (u32) "deactivatereverc");
@@ -264,7 +366,6 @@ void HookSound() {
         if (G(u32, 0x4a5ae8) == 0x7503fe83) Poke(0x4a5aea, &five, 1);
         return;
     }
-    HookCall(0x4a6e51, (void*)MusicEntry);
     HookCall(0x4f3920, (void*)hTrack);
     HookCall(0x4f39d1, (void*)hStop);
     for (u32 c : {0x5394ec, 0x539518, 0x539678, 0x53969f}) HookCall(c, (void*)EchoEntry);

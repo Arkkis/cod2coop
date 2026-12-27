@@ -153,6 +153,7 @@ void LateTexts() {
     G(u32, 0x6bb684) = kept[1];
     G(u32, 0x6bb688) = kept[2];
     g_late.clear();
+    LateEcho();
 }
 
 // Guest: in its place among the world frames, so it shows when the host saw it.
@@ -160,7 +161,7 @@ void TakeValue(const Bytes& b) {
     if (b.empty() || b.back()) return;
     const char* n = (char*)&b[0];
     size_t l = strlen(n) + 1;
-    if (l >= b.size() || TakeTag(n, n + l)) return;
+    if (l >= b.size() || TakeTag(n, n + l) || TakeSound(n, n + l)) return;
     if (!strcmp(n, "aim0") || !strcmp(n, "aim1")) {
         g_aim[n[3] - '0'] = n + l;
         return;
