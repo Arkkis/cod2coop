@@ -753,27 +753,6 @@ static bool GuestSocket(u32 now) {
     return false;
 }
 
-// The host's invite key stays the same from one start to the next, so a friend's game finds a restarted host. Deleting
-// the file makes a new one.
-static void KeepSecret() {
-    if (getenv("COOP_INVITESECRET")) return;
-    char hex[16] = "";
-    if (FILE* f = fopen("coop-host.key", "r")) {
-        if (fscanf(f, "%12[0-9a-f]", hex) != 1) hex[0] = 0;
-        fclose(f);
-    }
-    if (strlen(hex) != 12) {
-        u8 r[6];
-        if (!CoopRandom(r, 6)) return;
-        for (int i = 0; i < 6; i++) sprintf(hex + i * 2, "%02x", r[i]);
-        if (FILE* f = fopen("coop-host.key", "w")) {
-            fputs(hex, f);
-            fclose(f);
-        }
-    }
-    _putenv((std::string("COOP_INVITESECRET=") + hex).c_str());
-}
-
 static void NewId() {
     u32 was = g_myId;
     while (!g_myId || g_myId == was) CoopRandom(&g_myId, 4);
@@ -894,7 +873,8 @@ static void Run() {
             }
             Status(g_search ? "Looking for a host without an invite code on this network..." : wait);
             if (online) {
-                KeepSecret();
+                // up to 0.1.2 it held the code's key; now each start of the game makes a new one
+                remove("coop-host.key");
                 CoopUpnpStart(COOP_PORT);
                 NatHostStart(now);
             }

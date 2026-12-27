@@ -20,7 +20,7 @@ compile() { # <object> <source> <compiler and flags...>: only if the object is o
 
 for f in third_party/zlib/*.c; do compile build/zlib/$(basename "$f" .c).o "$f" $CC -O2; done
 # the GTA mods' network code (core/, a git submodule): only its files without any game in them. COOP_TESTHOOKS: the simulated
-# lag and loss, and the host's key that src/net.cpp keeps
+# lag and loss
 for f in core/shared/coop_{transport,rules,os,nat,natlink,update,crashreport}.cpp core/shared/coopupnp.cpp core/src/win.cpp; do
 	compile build/core/$(basename "$f" .cpp).o "$f" $CXX $F -w -DCOOP_TESTHOOKS -Icore/shared
 done
