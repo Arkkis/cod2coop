@@ -58,6 +58,7 @@ static void Start(bool host, const char* join, bool menu) {
     for (u32 c : {0x44ab8c, 0x40fa2f, 0x40f8fe}) HookCall(c, (void*)hFullMenu);
     HookSettings();
     HookTags();
+    HookSound();
     if (host) {
         HookPlace();
         HookHealth();

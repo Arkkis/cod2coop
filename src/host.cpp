@@ -142,6 +142,7 @@ static void GuestInputs() {
     Remember();
     Follow();
     Downed();
+    Places();
     Tags();
     Sentients();
     static u32 n, old;

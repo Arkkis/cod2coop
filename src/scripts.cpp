@@ -160,7 +160,7 @@ void __cdecl SamePlayer(u32* l, u32* r, u32 frame, u32 from) {
     if (from == 0x46add5 || from == 0x46adec) Meant(a + b > 0, G(u32, frame + 0x6c));
 }
 
-static u32 ObjectOf(u32 n) {
+u32 ObjectOf(u32 n) {
     u32 a = 0, f = 0x467450;
     __asm__ volatile("pushl %2\n call *%1\n addl $4,%%esp"
                      : "+a"(a), "+r"(f), "+r"(n)
@@ -449,7 +449,7 @@ __asm__(".globl _ChainEntry\n"
         " pushl $0x506250\n"
         " ret\n");
 
-static void Script(u32 at, const char* name, void* to, void* old) {
+void Script(u32 at, const char* name, void* to, void* old) {
     if (G(u32, at) < 0x560000 || G(u32, at) > 0x640000 || strcmp(G(char*, at), name)) {
         Log("script function %s is not at %x", name, at);
         return;
@@ -469,6 +469,7 @@ static void __cdecl hTouch(u32 trig, u32 who, u32 extra) {
         for (const char* t : {"playerKillTrigger", "cliff_fall_killplayer", "perimeter"})
             if (!_stricmp(n, t)) return;
     }
+    if (who == E0 || who == E1) TouchPlace(trig, who == E1);
     oTouch[N](trig, who, extra);
 }
 

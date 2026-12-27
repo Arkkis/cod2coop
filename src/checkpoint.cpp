@@ -192,6 +192,7 @@ void Join(bool all) {
             g_maxHealth[i] = Health(Ent(i));
         }
         Log("health %d %d", g_maxHealth[0], g_maxHealth[1]);
+        JoinSound();
         if (g_back) Return();
     }
     float best = 1e18f;

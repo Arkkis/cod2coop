@@ -124,11 +124,20 @@ static void __cdecl BlurHook(const char*, const char* s) {
     }
 }
 
-// Only the guest hears it.
-static void Sound(const char* alias) {
+void TellSound(const char* alias) {
     char b[16];
     snprintf(b, sizeof b, "l2 %d", (u16)((u32(__cdecl*)(const char*))0x4d5b70)(alias));
     Tell(b);
+}
+
+// The guest breathes: they hear it themselves, the host hears it from where they are.
+static void Sound(const char* alias) {
+    TellSound(alias);
+    u32 a = (u32)alias, f = 0x4a34a0;
+    __asm__ volatile("pushl %%ebx\n movl $1,%%ebx\n call *%1\n popl %%ebx"
+                     : "+a"(a), "+D"(f)
+                     :
+                     : "ecx", "edx", "memory", "cc");
 }
 
 static int g_safe; // until when bullets miss player 2, as they miss player 1 after a hit

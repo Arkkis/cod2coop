@@ -43,6 +43,7 @@ extern bool g_down[2];
 extern int g_maxHealth[2];
 extern int g_red, g_redEnd;
 void Tell(const char* s); // a server command for the guest
+void TellSound(const char* alias); // only the guest hears it
 void Say(const char* s);  // a message on both screens
 void Up(int n, int health);
 // instead of the game's death
@@ -57,6 +58,8 @@ extern "C" void __cdecl SelectHook(int w, int offhand); // tells the guest which
 void KeepArgs(bool on);
 int TankNo(); // the entity number of the guest's tank, or -2
 void Sentients();
+extern "C" u32 ObjectOf(u32 n); // the script object of an entity
+void Script(u32 at, const char* name, void* to, void* old); // replaces a script function
 void HookScripts();
 
 // ---- checkpoint.cpp: player 2 beside the game's saves
@@ -80,6 +83,12 @@ void Smooth(int k);
 void SeenAt(int time); // the time in their picture, with each command
 void Remember();       // each server frame
 void HookLag();
+
+// ---- sound.cpp: what each player hears
+void TouchPlace(u32 trig, int n); // player n stands in this trigger
+void Places();                    // each server frame
+void JoinSound();
+void HookSound();
 
 // ---- tag.cpp: the other player's name, markers and the co-op key
 static const u32 KEYBIT = 0x40000000; // the guest's co-op key among the buttons of a command
