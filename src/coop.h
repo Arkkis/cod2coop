@@ -24,6 +24,7 @@ void HookHost();
 // ---- playback.cpp: the guest's game plays the host's stream
 void GuestLink();
 void GuestFrame();
+void GuestLevel(); // every frame, whatever the role
 void EndLate();
 void HookPlayback();
 

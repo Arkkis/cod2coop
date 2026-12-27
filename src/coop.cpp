@@ -277,6 +277,7 @@ static void Links() {
 void CoopFrame() {
     CoopMenu();
     BugFrame();
+    GuestLevel();
     if (!g_host && !g_guest) return;
     EndLate();
     Links();

@@ -313,7 +313,8 @@ static u8* Command(u32 n) {
 }
 
 // A fast PC makes a command every few milliseconds, but the game foresees the guest's own steps from its last 64 only,
-// and few fit in a packet. Commands that differ in time and view alone become one of 16 ms; it is sent once it is whole.
+// and few fit in a packet. Commands that differ in time and view alone become one of 16 ms; it is sent once it is
+// whole.
 static const int STEP = 16;
 static bool g_openCmd;
 
@@ -367,6 +368,21 @@ static void Notices() {
         u32 line = lines + typed * 0xac;
         if (typed >= n || G(int, line) == -1 || (G(u32, line + 0xa8) & 3) != 1) typed = -1;
     }
+}
+
+// While the game waits for the graphics card it runs its own mission on, except in a demo. Between the end of a
+// playback and the closing of its level that would be the host's mission, whose scripts find no player here.
+static bool g_demoLevel;
+
+void GuestLevel() {
+    if (g_demoPlaying)
+        g_demoLevel = true;
+    else if (g_connState != 4)
+        g_demoLevel = false;
+}
+
+static void hWaitCard() {
+    ((void (*)())(g_demoPlaying || g_demoLevel ? 0x40eed0 : 0x44ac80))();
 }
 
 void GuestFrame() {
@@ -427,8 +443,8 @@ static void __cdecl hTrees() {
     ((void(__cdecl*)())0x4079a0)();
 }
 
-// A sound the mission plays in player 2's ears, sent while their level still loads: they have no place to hear it from yet,
-// and the game crashed.
+// A sound the mission plays in player 2's ears, sent while their level still loads: they have no place to hear it from
+// yet, and the game crashed.
 extern "C" void EarlySound();
 __asm__(".globl _EarlySound\n_EarlySound:\n pushl %ecx\n movl 0xf5bd28,%eax\n testl %eax,%eax\n jz 1f\n"
         " pushl $0x4a3446\n ret\n1: popl %ecx\n ret");
@@ -456,6 +472,7 @@ void HookPlayback() {
         *(u32*)(j + 1) = (u32)hHostOnly - (c + 5);
         Poke(c, j, 5);
     }
+    for (u32 a : {0x4afc7e, 0x4b0209}) HookCall(a, (void*)hWaitCard);
     HookCall(0x4b0232, (void*)hCommand);
     HookCall(0x4a6808, (void*)EarlySound);
     HookCall(0x4a6811, (void*)EarlySound);

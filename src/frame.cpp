@@ -626,8 +626,8 @@ bool FrameUnpack(const Bytes& in, const Frame* old, int span, Frame& f) {
     Rd r(raw);
     f.msg = TakeBlock(r);
     if (r.bad || !UnpackEnts(r, base, f) || !UnpackAnims(r, base, f) || r.bad || r.at != r.n) return false;
-    for (auto& e : f.ents)
-        if (Num(e.state) >= MAXIDS || e.state[10] || e.state[11]) return false;
+    for (auto& e : f.ents) // the other half of the number's word is a field of its own: shots and hits use it
+        if (Num(e.state) >= MAXIDS) return false;
     for (auto& a : f.anims)
         if (!a.id || a.id >= MAXIDS) return false;
     return true;
