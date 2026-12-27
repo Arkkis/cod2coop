@@ -32,7 +32,7 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
   the host's key is kept in `coop-host.key` (delete it to shut out everybody who has an old code).
 - Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.
 - Only the host can restart the mission or load a save; the friend's game says so.
-- Both need the same version of the mod; the Co-op page says so if they differ.
+- Use the same version of the mod on both PCs. The Co-op page says so only when two versions cannot play together.
 - **Report bug** on the Co-op page (Escape opens the menu during a mission) shows your log in a window of its own, where you can write what went wrong. **Send** sends it.
   The other player is then told: if they press **Report bug** within five minutes, their log goes with yours.
 - To play alone again, restart the game.
