@@ -24,6 +24,7 @@ void HookHost();
 // ---- playback.cpp: the guest's game plays the host's stream
 void GuestLink();
 void GuestFrame();
+extern bool g_demoLevel; // the mission that is up came from a playback: the game must not run it by itself
 void GuestLevel(); // every frame, whatever the role
 void EndLate();
 void HookPlayback();

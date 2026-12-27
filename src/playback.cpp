@@ -372,7 +372,7 @@ static void Notices() {
 
 // While the game waits for the graphics card it runs its own mission on, except in a demo. Between the end of a
 // playback and the closing of its level that would be the host's mission, whose scripts find no player here.
-static bool g_demoLevel;
+bool g_demoLevel;
 
 void GuestLevel() {
     if (g_demoPlaying)

@@ -154,9 +154,9 @@ static void __cdecl hDamaged(u32 e, u32 by, u32 who, float* dir, float* at, int 
     if ((e == E0 || e == E1) && Health(e) < had) Flinch(e == E1, dir);
 }
 
-// Whoever is down gets up when the other one has held USE beside them for three seconds. On a ride nobody can get to
-// the other, so it passes by itself. Left alone for the time in g_bleedout, player 2 comes back beside player 1, and
-// player 1 gets up where they are: the mission follows them.
+// Whoever is down gets up when the other one has held USE beside them for three seconds; a short break costs little of
+// what was done. On a ride nobody can get to the other, so it passes by itself. Left alone for the time in g_bleedout,
+// player 2 comes back beside player 1, and player 1 gets up where they are: the mission follows them.
 static void HelpUp(int dt) {
     for (int n = 0; n < 2; n++) {
         u32 e = Ent(n), p = Ps(e), q = Ps(Ent(!n));
@@ -167,16 +167,20 @@ static void HelpUp(int dt) {
             float x = PsOrigin(p)[i] - PsOrigin(q)[i];
             d += x * x;
         }
-        if (!g_down[!n] && d < 90 * 90 && (PsButtons(q) & 0x28))
+        bool helps = !g_down[!n] && d < 130 * 130 && (PsButtons(q) & 0x28);
+        bool ride = !g_down[!n] && Link(E0) && Link(E1);
+        if (helps) {
+            if (!g_help[n])
+                Say(n ? "Helping player 2 up. Keep holding USE." : "Helping player 1 up. Keep holding USE.");
             g_help[n] += dt;
-        else if (!g_down[!n] && Link(E0) && Link(E1))
+        } else if (ride)
             g_help[n] += dt / 3;
         else
-            g_help[n] = 0;
+            g_help[n] = std::max(0, g_help[n] - dt / 2);
         if (g_help[n] >= 3000) {
             Up(n, g_maxHealth[n] / 2);
             Say(n ? "Player 2 is back up." : "Player 1 is back up.");
-        } else if (g_help[n] == 0 && g_bleedout && (g_lain[n] += dt) >= g_bleedout) {
+        } else if (!helps && !ride && g_bleedout && (g_lain[n] += dt) >= g_bleedout) {
             Up(n, g_maxHealth[n] / 2);
             if (n) Bring();
             Say(n ? "Player 2 is back beside player 1." : "Player 1 is back up.");

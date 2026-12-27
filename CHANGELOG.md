@@ -4,6 +4,9 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- Helping a downed player up works from a little further away, a short break no longer starts it over, and a line on the screen tells when it has begun.
+- The guest's game no longer crashes when the host's mission starts over or changes at a bad moment.
+
 ## 0.1.2
 
 - The mod also works with a disc version of the game, 1.3, when its program holds the same code as Steam's.
