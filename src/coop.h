@@ -60,6 +60,8 @@ int TankNo(); // the entity number of the guest's tank, or -2
 void Sentients();
 extern "C" u32 ObjectOf(u32 n); // the script object of an entity
 void Script(u32 at, const char* name, void* to, void* old); // replaces a script function
+void ForgetGuns(); // a new mission or a checkpoint
+void GunAgain();   // player 2 has got off
 void HookScripts();
 
 // ---- checkpoint.cpp: player 2 beside the game's saves

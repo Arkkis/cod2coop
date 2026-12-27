@@ -74,13 +74,67 @@ static int First(Method m, u32 ref) {
     return v;
 }
 
+// The script reads the player's guns, takes them away and gives the same ones back later: player 2 gets their own back.
+static struct {
+    u8 kept[0x52c - 0x118]; // ammunition, weapons and slots
+    int gun;
+    char name[2][64];   // the host's two guns
+    bool on;            // taken away
+    int asked, returned; // when
+} g_own;
+
+static bool Named(const char* a, const char* b) {
+    return *a && !_stricmp(a, b);
+}
+
+void ForgetGuns() {
+    g_own.on = false;
+    g_own.asked = g_own.returned = -1;
+}
+
+// A gun cannot be taken in hand while riding: once more when player 2 has got off.
+void GunAgain() {
+    if (g_own.gun && g_own.returned >= 0 && g_time - g_own.returned < 1000) SelectHook(g_own.gun, 0);
+}
+
+// Whether this call is about the host's guns only.
+static bool OwnGuns(const char* call) {
+    u32 p = Ps(E1);
+    bool give = !strcmp(call, "giveweapon");
+    const char* n = give ? Str(G(u32, g_argTop)) : "";
+    bool theirs = Named(n, g_own.name[0]) || Named(n, g_own.name[1]);
+    // some missions take them twice: the second time there is nothing left to keep
+    bool empty = g_own.on && !PsSlots(p)[1] && !PsSlots(p)[2];
+    if (!strcmp(call, "takeallweapons") && g_own.asked == g_time && !empty) {
+        memcpy(g_own.kept, (void*)(p + 0x118), sizeof g_own.kept);
+        g_own.gun = PsWeapon(p);
+        for (int i = 0; i < 2; i++) {
+            int w = PsSlots(Ps(E0))[i + 1];
+            snprintf(g_own.name[i], sizeof g_own.name[i], "%s", w ? G(const char*, WeaponDef(w)) : "");
+        }
+        g_own.on = true;
+        Log("player 2's guns kept: %d %d, in hand %d", PsSlots(p)[1], PsSlots(p)[2], g_own.gun);
+    } else if (theirs && g_own.on) {
+        memcpy((void*)(p + 0x118), g_own.kept, sizeof g_own.kept);
+        if (!g_own.gun) g_own.gun = PsSlots(p)[1] ? PsSlots(p)[1] : PsSlots(p)[2]; // was riding
+        if (g_own.gun) SelectHook(g_own.gun, 0);
+        g_own.on = false;
+        g_own.returned = g_time;
+        Log("player 2's guns back: %d %d, in hand %d", PsSlots(p)[1], PsSlots(p)[2], g_own.gun);
+    }
+    if (g_own.returned != g_time) return false;
+    if (give) return theirs;
+    return !strcmp(call, "switchtoweapon") || !strcmp(call, "setweaponslotammo") ||
+           !strcmp(call, "setweaponslotclipammo");
+}
+
 template <int I>
 static void __cdecl Both(u32 ref) {
     // entity 0 = player 1
     if (!ref && g_joined) {
         if (I == NBOTH - 1)
             g_place = true; // moved by the script: the guest is put beside the host
-        else
+        else if (!OwnGuns(kBoth[I]))
             First(g_method[I], 1);
     }
     g_method[I](ref);
@@ -313,11 +367,149 @@ static void __cdecl hUse(u32 ref) {
     if (second) Yes();
 }
 
+static Method oHas, oMelee, oAttack, oSights, oSlotGun, oSlotAmmo, oGun, oFraction;
+static Function oTrace[2];
+
+static void __cdecl hHas(u32 ref) {
+    bool second = !ref && Second() && First(oHas, 1);
+    oHas(ref);
+    if (second) Yes();
+}
+
+static void __cdecl hMelee(u32 ref) {
+    bool second = !ref && Second() && First(oMelee, 1);
+    oMelee(ref);
+    if (second) Yes();
+}
+
+// The script has just asked who is on the gun: that player's trigger.
+static void __cdecl hAttack(u32 ref) {
+    bool guest = !ref && Second() && g_meant && g_meantAt == g_time && Where() - g_meantIn < 100;
+    oAttack(guest ? 1 : ref);
+}
+
+// How far the sights are up: the one who aims more.
+static void __cdecl hSights(u32 ref) {
+    float second = !ref && Second() ? PsAim(Ps(E1)) : 0;
+    oSights(ref);
+    if (G(u32, g_argTop + 4) == 5 && second > G(float, g_argTop)) G(float, g_argTop) = second;
+}
+
+static void __cdecl hSlotGun(u32 ref) {
+    if (!ref) g_own.asked = g_time;
+    oSlotGun(ref);
+}
+
+// Beltot fills up the rocket launcher once it is empty: player 2's too.
+static void __cdecl hSlotAmmo(u32 ref) {
+    oSlotAmmo(ref);
+    if (ref || !Second() || strcmp(MapName(), "beltot")) return;
+    u32 p = Ps(E1);
+    for (int i = 1; i < 3; i++)
+        if (int w = PsSlots(p)[i])
+            if (Named("panzerschreck", G(const char*, WeaponDef(w))) && !PsAmmo(p)[G(int, WeaponDef(w) + 0x1c8)])
+                G(int, g_argTop) = 0;
+}
+
+// The training in Moscow keeps the gun in the player's hand filled.
+static void __cdecl hGun(u32 ref) {
+    if (!ref && Second() && PsWeapon(Ps(E1)) && !strcmp(MapName(), "moscow")) {
+        u32 top = g_argTop, count = G(u32, 0xa0189c), id = First(oGun, 1);
+        g_argTop = top + 8;
+        G(u32, top + 8) = id;
+        G(u32, top + 12) = 2;
+        G(u32, 0xa0189c) = 1;
+        int f = First(oFraction, 1), max = 0;
+        float part;
+        memcpy(&part, &f, 4);
+        while (strcmp(kBoth[max], "givemaxammo")) max++;
+        if (part < .2f) First(g_method[max], 1);
+        G(u32, 0xa0189c) = count;
+        g_argTop = top;
+        G(u16, g_strings + id * 8 + 2)--; // the answer was not given to a script
+    }
+    oGun(ref);
+}
+
+// What the player sees, or can be seen by: a line that begins or ends at player 1 is tried for player 2 as well. Not in
+// Downtown Assault, where the tank then aims at player 1.
+template <int I>
+static void __cdecl hTrace() {
+    bool second = false;
+    if (Second() && strcmp(MapName(), "downtown_assault")) {
+        const float *me = Origin(E0), *guest = Origin(E1);
+        u32 end = 0;
+        int n = 0;
+        for (u32 at : {g_argTop, g_argTop - 8}) {
+            if (G(u32, at + 4) != 4) continue;
+            const float* v = G(float*, at);
+            float x = v[0] - me[0], y = v[1] - me[1], z = v[2] - me[2];
+            if (x * x + y * y > 400 || z < -1 || z > 140) continue;
+            end = at;
+            n++;
+        }
+        if (n == 1) {
+            float *was = G(float*, end), v[3];
+            for (int i = 0; i < 3; i++) v[i] = was[i] - me[i] + guest[i];
+            G(float*, end) = v;
+            second = First((Method)oTrace[I], 0);
+            G(float*, end) = was;
+        }
+    }
+    oTrace[I]();
+    if (second) Yes();
+}
+
+// How far the player has come: these missions wait for one number of level.player.origin. The one who is ahead counts.
+extern "C" {
+u32 g_isAhead;
+float g_ahead;
+void PartEntry();
+
+void __cdecl Ahead(u32* vec, u32* index) {
+    static const struct {
+        const char* map;
+        u32 axis;
+        float way;
+    } kWays[] = {
+        {"libya", 0, 1}, {"elalamein", 0, -1}, {"elalamein", 1, 1}, {"downtown_assault", 1, 1}, {"demolition", 0, 1}};
+    g_isAhead = 0;
+    if (vec[1] != 4 || index[1] != 6 || index[0] > 2 || !Second()) return;
+    const float *me = Origin(E0), *guest = Origin(E1);
+    if (memcmp((void*)vec[0], me, 12)) return;
+    for (auto& w : kWays)
+        if (w.axis == index[0] && !strcmp(w.map, MapName()) && (guest[w.axis] - me[w.axis]) * w.way > 0) {
+            g_ahead = guest[w.axis];
+            g_isAhead = 1;
+        }
+}
+}
+__asm__(".globl _PartEntry\n"
+        "_PartEntry:\n"
+        " pushal\n"
+        " pushl %eax\n"
+        " pushl %ebx\n"
+        " call _Ahead\n"
+        " addl $8,%esp\n"
+        " popal\n"
+        " pushl %eax\n"
+        " pushl $1f\n"
+        " pushl $0x4676a0\n"
+        " ret\n"
+        "1:\n"
+        " popl %eax\n"
+        " cmpl $0,_g_isAhead\n"
+        " je 2f\n"
+        " pushl _g_ahead\n"
+        " popl (%eax)\n"
+        "2:\n"
+        " ret\n");
+
 // Only checkpoints ask this: they wait until both players are ready. Each player's own place is saved with it, so they
 // may be far apart.
 template <int I>
 static void __cdecl hBusy(u32 ref) {
-    bool busy = !ref && g_joined && (g_down[0] || g_down[1] || First(oBusy[I], 1));
+    bool busy = !ref && g_joined && (g_down[0] || g_down[1] || Health(E1) * 2 < g_maxHealth[1] || First(oBusy[I], 1));
     oBusy[I](ref);
     if (busy) Yes();
 }
@@ -532,6 +724,17 @@ void HookScripts() {
     Script(0x56f378, "shellshock", (void*)hShock, &oShock);
     Script(0x56f390, "viewkick", (void*)hKick, &oKick);
     Script(0x56f06c, "useby", (void*)hUseBy, &oUseBy);
+    Script(0x570944, "hasweapon", (void*)hHas, &oHas);
+    Script(0x5709e0, "attackbuttonpressed", (void*)hAttack, &oAttack);
+    Script(0x5709ec, "meleebuttonpressed", (void*)hMelee, &oMelee);
+    Script(0x570a04, "playerads", (void*)hSights, &oSights);
+    Script(0x570b0c, "getweaponslotweapon", (void*)hSlotGun, &oSlotGun);
+    Script(0x570b24, "getweaponslotammo", (void*)hSlotAmmo, &oSlotAmmo);
+    Script(0x57092c, "getcurrentweapon", (void*)hGun, &oGun);
+    oFraction = G(Method, 0x570990);
+    Script(0x5a5ef0, "bullettracepassed", (void*)hTrace<0>, &oTrace[0]);
+    Script(0x5a5efc, "sighttracepassed", (void*)hTrace<1>, &oTrace[1]);
+    HookCall(0x469b51, (void*)PartEntry);
     HookBoth<0>();
     oSelect = (u32)Hook(0x532060, (void*)SelectEntry, 6, "\x50\x68\x04\xf7\x58\x00");
     oOffhand = (u32)Hook(0x5320b0, (void*)OffhandEntry, 6, "\x50\x68\xf8\xf6\x58\x00");

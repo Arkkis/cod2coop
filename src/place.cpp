@@ -353,9 +353,13 @@ void Follow() {
     if (l1) {
         Detach(E1);
         PsFlags(p1) &= 0xefffffff;
+        // what puts the weapons away during a ride; the second is copied from a riding host on joining
+        G(u8, p1 + 0x8698) = G(u8, p0 + 0x8698);
+        PsSeat(p1) &= ~0x60000;
         Log("the host got off");
         Place();
         Look();
+        GunAgain();
     } else if (jump) {
         // the mission moved the host
         Place();

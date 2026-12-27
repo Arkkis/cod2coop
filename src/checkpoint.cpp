@@ -193,6 +193,7 @@ void Join(bool all) {
         }
         Log("health %d %d", g_maxHealth[0], g_maxHealth[1]);
         JoinSound();
+        ForgetGuns();
         if (g_back) Return();
     }
     float best = 1e18f;
