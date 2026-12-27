@@ -2,13 +2,12 @@
 # tools/run.sh <name> <seconds> [game args...] -- the user's own CoD2SP_s.exe, hidden (gamescope headless), in sandbox/<name>/ with its own Proton prefix.
 # The Steam install is only linked, never written.
 root="$(cd "$(dirname "$0")/.." && pwd)"; name=$1; t=$2; shift 2
-G="${COD2_DIR:-/games/SteamLibrary/steamapps/common/Call of Duty 2}"
-PROTON="${PROTON:-$HOME/.steam/steam/compatibilitytools.d/GE-Proton11-1/proton}"
+. "$root/tools/env.sh"; G=$(game) && [ -f "$PROTON" ] || { echo "Not found: ${G:+Proton (PROTON=.../proton)}${G:-the game (COD2_DIR=folder)}"; exit 1; }
 r="$root/sandbox/$name"; mkdir -p "$r/game/main" "$r/prefix"
 cp -n "$G"/*.exe "$G"/*.dll "$G"/localization.txt "$G"/version.inf "$G"/*.bmp "$r/game/" 2>/dev/null
 ln -sfn "$G/miles" "$r/game/miles"; for f in "$G"/main/*.iwd; do ln -sf "$f" "$r/game/main/"; done
-dll="${DLL:-$root/build/d3d9.dll}"; [ -f "$dll" ] && cp "$dll" "$r/game/d3d9.dll"
-export STEAM_COMPAT_DATA_PATH="$r/prefix" STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam" SteamAppId=2630 SteamGameId=2630 PROTON_LOG=${PROTON_LOG:-0} PROTON_LOG_DIR="$r"
+dll="${DLL:-$root/build/test/d3d9.dll}"; [ -f "$dll" ] && cp "$dll" "$r/game/d3d9.dll"
+export STEAM_COMPAT_DATA_PATH="$r/prefix" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM" SteamAppId=2630 SteamGameId=2630 PROTON_LOG=${PROTON_LOG:-0} PROTON_LOG_DIR="$r"
 export WINEDLLOVERRIDES="${OVERRIDES-d3d9=n,b;winemenubuilder.exe=d}"
 cd "$r/game" || exit 1
 mkdir -p main/players/coop; printf coop > main/players/active.txt; [ -f main/players/coop/config.cfg ] || printf 'seta com_introPlayed "1"\nseta com_recommendedSet "1"\nseta r_fullscreen "0"\nseta r_mode "1280x720"\nseta com_maxfps "60"\n' > main/players/coop/config.cfg

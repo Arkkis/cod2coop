@@ -15,7 +15,8 @@ fail() { echo "Could not write to $game"; exit 1; }
 if [ -n "$un" ]; then
 	[ -f "$dll" ] && ours "$dll" || { echo "The co-op mod is not installed in $game"; exit 0; }
 	rm "$dll" || fail; [ -f "$old" ] && { mv "$old" "$dll" || fail; }
-	echo "Co-op mod removed from $game"; exit 0
+	echo "Co-op mod removed from $game"
+	echo "Left there, if you used it, to delete by hand: d3d9.ini, coop-host.key, the texts and logs coop*.txt and coop*.log, main/coop-saves.dat, main/demos/coop.spd, and the co-op saves in main/players/<profile>/coop"; exit 0
 fi
 # the mod works with one build of the game only: the one with this time in its header
 exe="$game/CoD2SP_s.exe"; pe=$(od -An -tu4 -j60 -N4 "$exe" | tr -d ' ')

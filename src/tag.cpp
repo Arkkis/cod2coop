@@ -26,7 +26,13 @@ static Mate g_mate;
 // ---- the key
 
 static int g_keys[KEYS] = {'T', VK_F5, VK_F9}; // Windows' numbers of them
-static DWORD g_pressTil[KEYS];                 // cmd.txt, for tests: held until then
+#ifdef COOP_TEST
+static DWORD g_pressTil[KEYS]; // cmd.txt: held until then
+
+void CoopPress(int ms, int key) {
+    if (key >= 0 && key < KEYS) g_pressTil[key] = (GetTickCount() + ms) | 1;
+}
+#endif
 
 // A letter, a digit, F1 to F12, or "" for none; false: none of these, or another key of ours.
 bool SetKey(int key, const char* k) {
@@ -63,13 +69,11 @@ std::string PressedKey() {
 
 // Not while the player types, is in a menu, or in another window.
 bool CoopKey(int key) {
+#ifdef COOP_TEST
     if (g_pressTil[key] && (int)(g_pressTil[key] - GetTickCount()) > 0) return true;
+#endif
     if (g_catcher || !(GetAsyncKeyState(g_keys[key]) & 0x8000)) return false;
     return OurWindow();
-}
-
-void CoopPress(int ms, int key) {
-    if (key >= 0 && key < KEYS) g_pressTil[key] = (GetTickCount() + ms) | 1;
 }
 
 // ---- host

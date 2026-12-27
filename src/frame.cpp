@@ -8,7 +8,7 @@
 // the entity state's position and angles; everything else is compared as whole words
 static const int XYZ[6] = {32, 36, 40, 68, 72, 76};
 static const int WORDS = STATESZ / 4;
-static const u32 MAXIDS = 2048; // entities and animations have smaller numbers
+static const u32 MAXIDS = 2048; // entities and animations have smaller numbers: the game keeps them in tables
 static const u32 MOVEWORDS = 7u << 8 | 7u << 17;
 static const u8 F_RAWMOVE = 1, F_TAIL = 2, F_NEW = 4;
 
@@ -625,5 +625,10 @@ bool FrameUnpack(const Bytes& in, const Frame* old, int span, Frame& f) {
     Base base(old, span);
     Rd r(raw);
     f.msg = TakeBlock(r);
-    return !r.bad && UnpackEnts(r, base, f) && UnpackAnims(r, base, f) && !r.bad && r.at == r.n;
+    if (r.bad || !UnpackEnts(r, base, f) || !UnpackAnims(r, base, f) || r.bad || r.at != r.n) return false;
+    for (auto& e : f.ents)
+        if (Num(e.state) >= MAXIDS || e.state[10] || e.state[11]) return false;
+    for (auto& a : f.anims)
+        if (!a.id || a.id >= MAXIDS) return false;
+    return true;
 }

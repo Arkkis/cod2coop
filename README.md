@@ -3,12 +3,17 @@
 Two-player co-op for the whole Call of Duty 2 campaign (`CoD2SP_s.exe`, your own Steam copy of the game). The host runs the mission. The
 second player is a real player on the host's game, and their own game shows the host's world live.
 
+A fan project: not made, supported or approved by Activision or Infinity Ward. Call of Duty is a trademark of Activision.
+
 ## Install
 Both players unpack `cod2coop.zip` (`tools/package.sh` makes it) and run the installer:
 - Windows: `install.bat` (`uninstall.bat` removes the mod)
 - Linux, Steam Proton: `bash install.sh` (`bash install.sh --uninstall`). No launch option is needed.
 
 It finds the game through Steam's library list, checks that it is the version the mod is made for, and puts one file, `d3d9.dll`, beside the game. Another mod's `d3d9.dll` is kept and put back.
+
+The files are not signed, so Windows may warn ("Windows protected your PC": **More info**, **Run anyway**), and an antivirus program may complain about a
+`d3d9.dll` that loads into a game. If you would rather not trust the download, build it yourself (below).
 
 ## Play
 1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (it is also in `coop-invite.txt` beside the game).
@@ -32,27 +37,32 @@ It finds the game through Steam's library list, checks that it is the version th
   The other player is then told: if they press **Report bug** within five minutes, their log goes with yours.
 - To play alone again, restart the game.
 
-Every setting is on the Co-op page: the invite code, the time until a downed player is back, the co-op, save and load keys (a letter, a digit or F1 to F12),
-a window without a frame that fills the screen, and whether you are asked to send a report after a crash.
-The page keeps them in `d3d9.ini` beside the game.
+Every setting is on the Co-op page, which keeps them in `d3d9.ini` beside the game. A key can be a letter, a digit or F1 to F12.
 
-Hosting asks the router to open the port (UPnP) and uses a code server for the invite code.
+## Safety and privacy
+Play only with people you trust. Your game reads the other game's messages with its own old code, which was not written with an attacker in mind; the mod checks what it can.
+- **With an invite code** (the default) only somebody who has the code can join, and every packet carries a check made with the code's key. Packets are not encrypted.
+  Hosting asks the router to open UDP port 27015 (UPnP).
+- **Without a code** anybody who can reach UDP port 27015 on your PC can join. The mod does not open the router then. Use it only on your own network or a VPN, never with the port forwarded.
 
-Reports go to `crash.arkkis.com`, and only when you press **Send**. A report holds the log, the versions of the game, the mod and Windows, the names of other mods, and your note.
+Invite codes go through a server of the mod's author, `crash.arkkis.com`. It gets the host's public address and port (they are the code), and the friend's when they join, so that the two games find each other.
+It keeps them in memory only: a code for 5 minutes after the host last renewed it, a friend's address for 2 minutes.
+
+Reports go to the same server, and only when you press **Send**. They are kept until the author deletes them, without the sender's address. A report holds the log, the versions of the game, the mod and Windows, the names of other mods, and your note.
 User and computer names, network addresses, mail addresses and links are taken out first; the window shows exactly what is sent.
 
 ## Troubleshooting
 Everything named here is beside the game (Steam: right-click the game, **Manage**, **Browse local files**).
 - **No Co-op in the main menu**: `d3d9.dll` is missing. Some antivirus programs remove it: put it back with the installer and allow the file. The mod is made for Steam's
   `CoD2SP_s.exe`, not for the multiplayer game or a disc version.
-- **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router, or use a VPN such as Tailscale or ZeroTier.
+- **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router (only with the invite code on), or use a VPN such as Tailscale or ZeroTier.
 - **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
 - **The page says that the versions differ**: install the same `cod2coop.zip` on both PCs.
 - **The game crashed or froze**: a window asks whether to send a report, once the game has ended. `coop-crash-report.txt` keeps a copy; `coop-crash.txt` or `coop-freeze.txt` says where it happened.
   If you send logs by hand (`coop.log`, `coop-net.log`, `coop.prev.log` from the game before), names and addresses are still in them.
 
 ## Build
-`git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`.
+`git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`, and `build/test/d3d9.dll`, which can also do what only tests need (`COOP_TEST`).
 
 ## How it talks
 - `src/frame.cpp`: a world frame (20 a second) carries only what changed since the newest frame the guest confirmed.
@@ -63,6 +73,7 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
 - `src/coop.cpp`: start, menu actions, each frame. `src/tag.cpp`: the other player's name, marks and the co-op key. `src/menu.cpp`: the Co-op page. `src/engine.cpp`, `src/main.cpp`: hooks, video, logging. `src/report.cpp`: crash and freeze reports. `src/bugreport.cpp`: Report bug; the window and the sending are `core/src/crashwatch.cpp`. `src/game.h`: the game's memory by name. `src/coop.h`: what the co-op files share.
 
 ## Test
+The tools need Linux, Steam running, GE-Proton, `gamescope` and `ffmpeg`. They find the game and GE-Proton through Steam (`COD2_DIR=` and `PROTON=` override) and use the test build.
 - `tools/pair.sh <seconds>`: host and guest hidden on one Linux PC, both recorded (`sandbox/`). `MAP=` picks the mission. Ends with PASS, or FAIL and why (`tools/check.py`): a crash, a short run, a lost link, or a guest
   whose place, health, weapon or objectives differ from the host's.
 - `COOP_SIMLAG=ms[,jitter]`, `COOP_SIMLOSS=percent`, `COOP_SIMRATE=bytes per second`, `COOP_SIMSTALL=every,length` in ms: a bad line, set for each side.

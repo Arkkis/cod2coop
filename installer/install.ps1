@@ -17,7 +17,8 @@ try {
 	if ($Uninstall) {
 		if (-not [IO.File]::Exists($dll) -or -not (Ours $dll)) { Write-Host "The co-op mod is not installed in $Game"; exit 0 }
 		[IO.File]::Delete($dll); if ([IO.File]::Exists($old)) { [IO.File]::Move($old, $dll) }
-		Write-Host "Co-op mod removed from $Game"; exit 0
+		Write-Host "Co-op mod removed from $Game"
+		Write-Host 'Left there, if you used it, to delete by hand: d3d9.ini, coop-host.key, the texts and logs coop*.txt and coop*.log, main\coop-saves.dat, main\demos\coop.spd, and the co-op saves in main\players\<profile>\coop'; exit 0
 	}
 	# the mod works with one build of the game only: the one with this time in its header
 	$exe = [IO.File]::ReadAllBytes((In-Folder 'CoD2SP_s.exe')); $pe = [BitConverter]::ToInt32($exe, 60)

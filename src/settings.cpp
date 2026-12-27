@@ -187,7 +187,7 @@ void LateTexts() {
 
 // Guest: in its place among the world frames, so it shows when the host saw it.
 void TakeValue(const Bytes& b) {
-    if (b.empty() || b.back()) return;
+    if (b.empty() || b.size() > 2048 || b.back()) return; // the game's own texts end at 1024
     const char* n = (char*)&b[0];
     size_t l = strlen(n) + 1;
     if (l >= b.size() || TakeTag(n, n + l) || TakeSound(n, n + l)) return;

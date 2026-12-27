@@ -4,6 +4,7 @@
 #include "../core/shared/coop_transport.h"
 #include "../core/shared/coop_natlink.h"
 #include "../core/shared/coopupnp.h"
+#include "../core/shared/coop_update.h"
 #include "net.h"
 #include <stdio.h>
 #include "../third_party/zlib/zlib.h"
@@ -14,11 +15,12 @@
 #include <mutex>
 #include <thread>
 #include <atomic>
+#include <algorithm>
 extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);
 void Log(const char* f, ...);
 
 static const u32 MAGIC = 0x32444f43; // "COD2"
-static const u32 PROTO = 4;          // raised whenever the two sides would no longer understand each other
+static const u32 PROTO = 5;          // raised whenever the two sides would no longer understand each other
 
 enum { HELLO = 1, WELCOME, PART, REL, INP, KEEP, BYE };
 
@@ -37,6 +39,9 @@ struct Hello {
 
 #pragma pack(pop)
 static const int PIECE = 1100, KEEPFRAMES = 64;
+static const int SEAL = 8;               // bytes at the end of every packet but the greetings
+static const u32 MESSAGE = 4 << 20;      // the longest message; the start of a mission is about 300 KB
+static const u32 WAITING = 64 << 20;     // the most that may wait for a guest's game that loads
 static const u8 PACKED = 0x80; // in the type of a reliable message
 
 static bool Pack(const u8* in, u32 n, u8* out, u32 room, u32* to) {
@@ -65,8 +70,37 @@ static bool Unpack(const u8* in, u32 n, u8* out, u32 room, u32* to) {
     return r == Z_STREAM_END;
 }
 
+// SipHash-2-4: without the key nobody can make the seal of a packet.
+static uint64_t Sip(const uint64_t key[2], const u8* d, u32 n) {
+    uint64_t v0 = key[0] ^ 0x736f6d6570736575ull, v1 = key[1] ^ 0x646f72616e646f6dull,
+             v2 = key[0] ^ 0x6c7967656e657261ull, v3 = key[1] ^ 0x7465646279746573ull;
+    auto turn = [](uint64_t v, int k) { return v << k | v >> (64 - k); };
+    auto round = [&] {
+        v0 += v1, v1 = turn(v1, 13) ^ v0, v0 = turn(v0, 32);
+        v2 += v3, v3 = turn(v3, 16) ^ v2;
+        v0 += v3, v3 = turn(v3, 21) ^ v0;
+        v2 += v1, v1 = turn(v1, 17) ^ v2, v2 = turn(v2, 32);
+    };
+    for (u32 at = 0; at <= n; at += 8) {
+        uint64_t m = 0;
+        if (n - at >= 8)
+            memcpy(&m, d + at, 8);
+        else {
+            memcpy(&m, d + at, n - at);
+            m |= (uint64_t)(n & 255) << 56;
+        }
+        v3 ^= m;
+        round(), round();
+        v0 ^= m;
+    }
+    v2 ^= 255;
+    round(), round(), round(), round();
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
 static std::mutex g_mx; // everything the game's thread also touches
 static std::deque<NetRec> g_recs;
+static u32 g_queued; // guest: bytes in g_recs, without the world frames
 static std::deque<Bytes> g_inputs;
 static Frame g_next;
 static bool g_haveNext;
@@ -183,7 +217,9 @@ bool NetNextRec(NetRec& r, u32& skipped) {
     while (!g_recs.empty()) {
         NetRec x = std::move(g_recs.front());
         g_recs.pop_front();
-        if (x.type == 'S' && s-- > 3) {
+        if (x.type != 'S')
+            g_queued -= x.d.size() + sizeof(NetRec);
+        else if (s-- > 3) {
             skipped++;
             continue;
         }
@@ -221,6 +257,9 @@ void NetBye() {
 // ---- the network thread's own state
 static u32 g_conn, g_myId, g_relIn, g_ackIn, g_minRtt = 0xffff, g_rtt;
 static uint64_t g_tag;
+static std::string g_key;        // the invite code's, "" without one
+static uint64_t g_seal[2][2];    // of this link: what the guest sends, what the host sends
+static bool g_broken;            // the other side sent what our mod never sends
 static std::map<u32, Frame> g_frames;
 static std::map<u32, u32> g_sentAt;
 static u32 g_frameN, g_confirmed; // host: the frames sent; guest: the frames held, g_confirmed the newest
@@ -243,13 +282,16 @@ static u32 g_whole;
 static u32 g_wireBytes, g_packBytes, g_packMax, g_packN, g_lostParts;
 
 static void Send(int kind, u32 num, int part, int parts, const void* d, int n) {
-    u8 b[COOP_MAX_PACKET];
+    u8 b[COOP_MAX_PACKET + SEAL];
     Head h = {MAGIC, g_conn, (u8)kind, (u8)part, (u8)parts, 0, num, g_isHost ? g_ackIn : g_confirmed, g_relIn};
-    if (n > (int)sizeof b - (int)sizeof h) return;
+    if (n > COOP_MAX_PACKET - SEAL - (int)sizeof h) return;
     memcpy(b, &h, sizeof h);
     if (n) memcpy(b + sizeof h, d, n);
-    g_wireBytes += PackedLength(b, sizeof h + n) + COOP_IP_UDP_HEADERS;
-    Out(b, sizeof h + n);
+    n += sizeof h;
+    uint64_t s = Sip(g_seal[g_isHost], b, n);
+    memcpy(b + n, &s, SEAL);
+    g_wireBytes += PackedLength(b, n + SEAL) + COOP_IP_UDP_HEADERS;
+    Out(b, n + SEAL);
 }
 
 static Hello MyHello(int kind) {
@@ -289,10 +331,28 @@ static u32 ConnOf(u32 host, u32 guest) {
     return c ? c : 1;
 }
 
+// The seals' keys come from the invite code and from both sides' numbers, which are new for each link. Without a code
+// they only keep out what comes from an older link.
+static void MakeSeals(u32 host, u32 guest) {
+    char text[128];
+    for (int side = 0; side < 2; side++) {
+        snprintf(text, sizeof text, "coop link 1 %s %08x %08x %d", g_key.c_str(), host, guest, side);
+        std::string hash = CoopSha256Hex(text, strlen(text));
+        for (int i = 0; i < 2; i++) g_seal[side][i] = strtoull(hash.substr(i * 16, 16).c_str(), 0, 16);
+    }
+}
+
+static bool Sealed(const u8* b, int n) {
+    uint64_t s = Sip(g_seal[!g_isHost], b, n - SEAL);
+    return !memcmp(b + n - SEAL, &s, SEAL);
+}
+
 // Nothing of an earlier link may be left.
 static void LinkUp(const sockaddr_in& from, u32 conn, u32 now) {
     AdoptPeer(from);
     g_conn = conn;
+    g_queued = 0;
+    g_broken = false;
     lastRecv = now;
     g_relIn = g_ackIn = g_rtt = g_frameN = g_confirmed = g_shown = g_msgsIn = g_turn = g_lastFrame = g_whole = 0;
     g_minRtt = 0xffff;
@@ -350,6 +410,11 @@ static void Deliver(u32 msgsIn) {
         g_shown = i->first;
         std::lock_guard<std::mutex> l(g_mx);
         g_recs.push_back(std::move(r));
+        // the game takes the newest three only (NetNextRec): while it loads, the others need not wait
+        int s = 0;
+        for (auto& x : g_recs) s += x.type == 'S';
+        if (s > 8)
+            g_recs.erase(std::find_if(g_recs.begin(), g_recs.end(), [](const NetRec& x) { return x.type == 'S'; }));
     }
 }
 
@@ -380,6 +445,11 @@ static bool TakeMessage() {
     u32 l;
     if (g_stream.size() < 5) return false;
     memcpy(&l, &g_stream[1], 4);
+    // a guest sends nothing but the number of a report
+    if (l > (g_isHost ? 1024 : MESSAGE)) {
+        g_broken = true;
+        return false;
+    }
     if (g_stream.size() - 5 < l) return false;
     Bytes d(g_stream.begin() + 5, g_stream.begin() + 5 + l);
     u8 type = g_stream[0];
@@ -387,7 +457,7 @@ static bool TakeMessage() {
     if (type & PACKED) {
         u32 raw = 0, to = 0;
         if (l >= 4) memcpy(&raw, &d[0], 4);
-        Bytes o(raw && raw < 1u << 26 ? raw : 1);
+        Bytes o(raw && raw <= MESSAGE ? raw : 1);
         if (l < 4 || !Unpack(&d[4], l - 4, &o[0], o.size(), &to) || to != raw) {
             Log("a message does not unpack");
             o.clear();
@@ -398,8 +468,11 @@ static bool TakeMessage() {
     g_msgsIn++;
     std::lock_guard<std::mutex> k(g_mx);
     if (type != 'B') {
+        if (g_isHost) return true;
+        g_queued += d.size() + sizeof(NetRec);
+        if (g_queued > WAITING) g_broken = true;
         g_recs.push_back({(char)type, d});
-        return true;
+        return !g_broken;
     }
     std::string id(d.begin(), d.end());
     if (id.size() == 16 && id.find_first_not_of("0123456789abcdef") == id.npos) g_bug = id;
@@ -482,7 +555,7 @@ static bool QueueParts(const Bytes& all) {
         g_lostParts += g_out.size();
         g_out.clear();
     }
-    int size = WireLimit() - (int)sizeof(Head);
+    int size = WireLimit() - (int)sizeof(Head) - SEAL;
     int parts = ((int)all.size() + size - 1) / size;
     if (parts > 255) {
         Log("frame of %u bytes is too big", (u32)all.size());
@@ -655,6 +728,7 @@ static bool GuestSocket(u32 now) {
         char key[64], addr[COOP_HOST_NAME];
         CoopInviteKey(code.secret, key, sizeof key);
         g_tag = CoopInviteTag(key);
+        g_key = key;
         CoopFormatIPv4(code.ip, addr, sizeof addr);
         snprintf(addr + strlen(addr), sizeof addr - strlen(addr), ":%u", code.port);
         if (ResolvePeer(addr) != 1 || !Join(now)) {
@@ -708,6 +782,7 @@ static void Greeted(const Hello& e, const sockaddr_in& from, u32 now, bool& othe
     bool same = e.proto == PROTO;
     if (g_isHost && g_linked && conn != g_conn) return;
     if (same && !g_linked) {
+        g_isHost ? MakeSeals(g_myId, e.id) : MakeSeals(e.id, g_myId);
         LinkUp(from, conn, now);
         Status("Connected.");
     }
@@ -806,7 +881,10 @@ static void Run() {
                 NatHostStart(now);
             }
         }
-        if (online && !g_linked) g_tag = NatInviteKey()[0] ? CoopInviteTag(NatInviteKey()) : 0;
+        if (online && !g_linked) {
+            g_key = NatInviteKey();
+            g_tag = g_key.empty() ? 1 : CoopInviteTag(g_key.c_str()); // 1: nobody yet, 0 would be a guest without a code
+        }
         while ((n = NextPacket(b, sizeof b, from)) >= 0) {
             Head h;
             if (n < (int)sizeof h) continue;
@@ -819,13 +897,18 @@ static void Run() {
                 Greeted(e, from, now, other);
                 continue;
             }
-            if (!g_linked || h.conn != g_conn) continue;
+            if (!g_linked || h.conn != g_conn || n < (int)sizeof h + SEAL || !Sealed(b, n)) continue;
             if (PeerMatch(from) != 1) AdoptPeer(from);
             if (h.kind == BYE) {
                 drop(g_isHost ? "The other player left. They can join again." : "The host left. Trying to join again.");
                 break;
             }
-            Received(b, n);
+            Received(b, n - SEAL);
+            if (g_broken) {
+                Log("the other side sent something that cannot be right");
+                drop("The connection was lost. Trying again.");
+                break;
+            }
         }
         if (!open) continue;
         NatFrame(now, online, !g_isHost && !g_linked);

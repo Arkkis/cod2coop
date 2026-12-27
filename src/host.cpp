@@ -22,7 +22,8 @@ bool CoopWrite(const void* p, int n, int h) {
     return true;
 }
 
-// Measuring only: the frames for tests/frametest.cpp.
+#ifdef COOP_TEST
+// The frames for tests/frametest.cpp.
 static void Dump(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& anims) {
     static FILE* f = getenv("COOP_DUMP") ? fopen(getenv("COOP_DUMP"), "wb") : 0;
     if (!f) return;
@@ -35,6 +36,7 @@ static void Dump(const Bytes& msg, const Bytes& ents, u32 count, const Bytes& an
         fwrite(b->data(), 1, n, f);
     }
 }
+#endif
 
 // The guest's snapshot, with the players' numbers swapped: the guest's game must see itself as player 0.
 static bool Snapshot2() {
@@ -88,7 +90,9 @@ static bool Snapshot2() {
     G(u16, 0x74a982) = own;
     g_inSnap = false;
     Bytes msg(buf, buf + m.cur);
+#ifdef COOP_TEST
     Dump(msg, ents, n, g_snap);
+#endif
     if (!FrameFromDemo(msg, ents, n, g_snap, g_frame)) {
         Log("a frame does not parse");
         return false;
@@ -121,7 +125,8 @@ void Alone() {
     Say("The other player is gone. They can join again.");
 }
 
-// Measuring only: the guest stays above the host and neither can die.
+#ifdef COOP_TEST
+// The guest stays above the host and neither can die.
 static void Stick() {
     static bool stick = getenv("COOP_STICK");
     if (!stick) return;
@@ -132,6 +137,7 @@ static void Stick() {
     Flags(E0) |= 1;
     Flags(E1) |= 1;
 }
+#endif
 
 // ---- the start: a mission or a checkpoint that both begin crawls until the guest has loaded it too, for at most
 // WAIT. It does not stand still: the guest's game needs some pictures of it to begin.
@@ -172,6 +178,12 @@ static void Wait() {
         g_speed = CRAWL;
 }
 
+// The weapons a command names, which come over the network: only ones that this mission has.
+static void KnownWeapons(u8* c) {
+    for (int i = 8; i < 10; i++)
+        if (c[i] && (c[i] >= 128 || !WeaponDef(c[i]))) c[i] = i == 8 ? PsWeapon(Ps(E1)) : 0;
+}
+
 // Each server frame, before the snapshots.
 static void GuestInputs() {
     if (!g_joined) {
@@ -195,6 +207,7 @@ static void GuestInputs() {
         }
         KeyIs(1, *(u32*)(c + 4) & KEYBIT, *(int*)c);
         *(u32*)(c + 4) &= ~KEYBIT;
+        KnownWeapons(c);
         SeenAt(*(int*)c);
         // the mouse has turned while their game started, and on a ride the game sets it back: keep the view they were
         // given
@@ -218,7 +231,9 @@ static void GuestInputs() {
     Animate();
     Smooth(0);
     Smooth(1); // last: a command writes the player's own angles and place into the body
+#ifdef COOP_TEST
     Stick();
+#endif
     static u32 k;
     if (++k % 40 == 0) {
         u32 p0 = g_clients, p1 = p0 + GCLSZ;

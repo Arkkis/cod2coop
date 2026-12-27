@@ -65,7 +65,8 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
     Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
 }
 
-// Cmd.txt, for tests.
+#ifdef COOP_TEST
+// For cmd.txt.
 void CoopKill(int n) {
     // the guest's tank takes hits
     if (n == 2) {
@@ -77,12 +78,11 @@ void CoopKill(int n) {
     hDie(e, e, e, 100, 0, 0, 0, 0);
 }
 
-// Cmd.txt, for tests.
 void CoopHurt(int n, int health) {
     Health(Ent(n)) = health;
 }
 
-// Cmd.txt: as if the mission had been won.
+// As if the mission had been won.
 void CoopWin(const char* next) {
     snprintf(g_nextMap, 64, "%s", next);
     G(int, 0x1c60fe4) = 1;
@@ -90,6 +90,7 @@ void CoopWin(const char* next) {
     G(int, 0x1c60fec) = 0;
     G(int, 0x1c60fe0) = 1;
 }
+#endif
 
 int g_red, g_redEnd; // since when player 2 is badly hurt, and when that ended
 

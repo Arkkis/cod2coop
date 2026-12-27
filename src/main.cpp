@@ -1,5 +1,5 @@
-// The d3d9.dll beside the game: passes everything on to the real one, and brings the mod in. Video capture and the log
-// are for tests.
+// The d3d9.dll beside the game: passes everything on to the real one, and brings the mod in. COOP_TEST: also what only
+// tests need, video capture among it.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
@@ -84,6 +84,7 @@ void Imm(u32 a, u32 was, u32 to) {
     Poke(a, &to, 4);
 }
 
+#ifdef COOP_TEST
 // ---- video: back buffer -> raw BGRA frames in a pipe-like file read by ffmpeg
 static const int VFPS = 30;
 static FILE* g_vid;
@@ -126,6 +127,7 @@ static void Capture(IDirect3DDevice9* d) {
     }
     bb->Release();
 }
+#endif
 
 // ---- the window without a frame
 bool g_windowed;
@@ -179,7 +181,9 @@ static u32 g_presents;
 static HRESULT WINAPI hPresent(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) {
     if (!g_presents++) Log("device present");
     ReportBeat();
+#ifdef COOP_TEST
     Capture(d);
+#endif
     g_in = true;
     HRESULT x = oPresent(d, a, b, h, r);
     g_in = false;
@@ -197,16 +201,20 @@ static HRESULT WINAPI hSwap(IDirect3DSwapChain9* c, const RECT* a, const RECT* b
     }
     IDirect3DDevice9* d = 0;
     if (!g_in && SUCCEEDED(c->GetDevice(&d))) {
+#ifdef COOP_TEST
         Capture(d);
+#endif
         d->Release();
     }
     return oSwap(c, a, b, h, r, f);
 }
 
 static HRESULT WINAPI hReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p) {
+#ifdef COOP_TEST
     if (g_sys) g_sys->Release();
     if (g_rt) g_rt->Release();
     g_sys = g_rt = 0;
+#endif
     HRESULT r = oReset(d, p);
     if (SUCCEEDED(r)) Window(g_window, p);
     return r;

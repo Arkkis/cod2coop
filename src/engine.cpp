@@ -44,8 +44,24 @@ static void Stats() {
     }
 }
 
-// ---- per frame, main thread: run lines from cmd.txt, "wait N" (ms) and "until level" pause
+// ---- per frame, main thread
 static void(__cdecl* oFrame)();
+
+static void States() {
+    static int last = -1;
+    if (g_connState != last) {
+        Log("connection state %d -> %d", last, g_connState);
+        last = g_connState;
+    }
+    static bool demo;
+    if (demo != (g_demoPlaying != 0)) {
+        demo = !demo;
+        Log("demo playing %d", demo);
+    }
+}
+
+#ifdef COOP_TEST
+// Runs lines from cmd.txt; "wait N" (ms) and "until level" pause.
 static char* g_script;
 static char* g_pos;
 static DWORD g_wait;
@@ -61,16 +77,6 @@ static void Script() {
             fclose(f);
             g_pos = g_script;
         }
-    }
-    static int last = -1;
-    if (g_connState != last) {
-        Log("connection state %d -> %d", last, g_connState);
-        last = g_connState;
-    }
-    static bool demo;
-    if (demo != (g_demoPlaying != 0)) {
-        demo = !demo;
-        Log("demo playing %d", demo);
     }
     if (!g_pos) return;
     if (g_untilLevel) {
@@ -120,10 +126,14 @@ static void Script() {
         Cmd(l);
     }
 }
+#endif
 
 static void __cdecl hFrame() {
     ReportBeat();
+    States();
+#ifdef COOP_TEST
     Script();
+#endif
     CoopFrame();
     Stats();
     oFrame();
@@ -148,14 +158,18 @@ static LONG CALLBACK Veh(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-// start-up questions ("computer changed", "optimal settings") would block a hidden game: answer No
-static int WINAPI hMessageBox(HWND, const char* t, const char* c, UINT f) {
+// The game's own messages also go into the log and the report. In a test nobody can answer them: No.
+static int WINAPI hMessageBox(HWND w, const char* t, const char* c, UINT f) {
     Log("message box [%s] %s", c ? c : "", t ? t : "");
-    if (c && strstr(c, "Fatal")) {
-        ReportFatal(t ? t : "");
-        ExitProcess(1);
-    }
-    return (f & 0xF) == MB_OK ? IDOK : IDNO;
+    bool fatal = c && strstr(c, "Fatal");
+    if (fatal) ReportFatal(t ? t : "");
+#ifdef COOP_TEST
+    int r = (f & 0xF) == MB_OK ? IDOK : IDNO;
+#else
+    int r = MessageBoxExA(w, t, c, f, 0);
+#endif
+    if (fatal) ExitProcess(1);
+    return r;
 }
 
 void EngineInit(const char* log) {

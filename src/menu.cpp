@@ -29,56 +29,43 @@ itemDef { name coop text "Co-op" type ITEM_TYPE_BUTTON style WINDOW_STYLE_EMPTY 
     "textstyle ITEM_TEXTSTYLE_SHADOWED textscale .24 rect "                                                            \
     "280 " #y " 50 18\ntextalign 0 textalignx 4 textaligny 14 forecolor UI_BUTTON_TEXT_COLOR visible 1" show           \
     " mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; setdvar coop_do " what "; } }\n"
+// clang-format off
 static const char kPage[] =
     "menuDef { name \"coop_popmenu\" visible 0 fullscreen 0 rect 150 70 340 348\n"
-    "focusColor GLOBAL_FOCUSED_COLOR style "
-    "WINDOW_STYLE_FILLED border 1 bordercolor .5 .5 .5 .5 backcolor .08 .08 .06 1 popup onESC { close coop_popmenu; }\n"
-    "itemDef { name head text \"Co-op\" style 0 textscale HEADER_SIZE textstyle ITEM_TEXTSTYLE_SHADOWED rect 20 8 300 "
-    "24\ntextalign 0 textalignx 0 textaligny 20 forecolor POPMENU_HEADER_COLOR visible 1 decoration }\n" LINE(
-        "text \"Host: you play the missions, a friend joins you.\"", 40, .22, SHOW("\"none\""))
-        BUTTON("host", "Host", 230, 36, SHOW("\"none\""), "setdvar coop_do host;") LINE(
-            "text \"Join: type your friend's invite code here.\"", 78, .22,
-            SHOW(
-                "\"none\"")) "itemDef { name code type ITEM_TYPE_EDITFIELD text \"Code:\" dvar \"coop_join\" style 1 "
-                             "maxchars 40 maxPaintChars 24 rect 20 100 200 20\nborder 1 bordercolor .5 .5 .5 .5 "
-                             "textalign 0 textaligny 15 textalignx 8 textscale .27 "
-                             "forecolor .9 .9 .9 1 backcolor .2 .2 .2 .6 visible 1" SHOW(
-                                 "\"none\"") "mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; } "
-                                             "}\n" BUTTON("join", "Join", 230, 98, SHOW("\"none\""),
-                                                          "setdvar coop_do join;") LINE("text \"Your invite code:\"",
-                                                                                        40, .25, SHOW("\"host\""))
-                                                 LINE("dvar \"coop_invite\"", 60, .45, SHOW("\"host\"")) LINE(
-                                                     "text \"Start or resume a mission. Your friend can join at "
-                                                     "any time.\"",
-                                                     116, .22, SHOW("\"host\""))
-                                                     LINE("text \"The host's mission opens here by itself.\"", 60, .22,
-                                                          SHOW("\"guest\"")) LINE("dvar \"coop_status\"", 92, .22,
-                                                                                  SHOW("\"host\";\"guest\""))
-                                                         LINE("text \"To play alone again, restart the game.\"", 272,
-                                                              .2, SHOW("\"host\";\"guest\""))
-                                                             LINE(
-                                                                 "text \"Without a code: a host on this network whose "
-                                                                 "code is off.\"",
-                                                                 120, .2,
-                                                                 SHOW("\"none\"")) SETTING("online",
-                                                                                           "Invite code when you host:",
-                                                                                           144, SHOW("\"none\""))
-                                                                 SETTING("bleedout",
-                                                                         "Downed player is back without help after:",
-                                                                         162, SHOW("\"none\";\"host\""))
-                                                                     SETTING(
-                                                                         "key",
-                                                                         "Co-op key (tap: mark, hold: bring player 2):",
-                                                                         180, "") SETTING("savekey", "Save key:", 198,
-                                                                                          SHOW("\"none\";\"host\""))
-                                                                         SETTING("loadkey",
-                                                                                 "Key to load the last save:", 216,
-                                                                                 SHOW("\"none\";\"host\""))
-                                                                             SETTING("borderless",
-                                                                                     "Window without a frame:", 234, "") SETTING("report", "After a crash, ask to send a report:", 252, "")
- LINE("dvar \"coop_notice\"", 290, .2, "") BUTTON("bug", "Report bug", 60, 314, "", "setdvar coop_do bug;")
-                                                                                 BUTTON("close", "Close", 190, 314, "",
-                                                                                        "close coop_popmenu;") "}\n";
+    "focusColor GLOBAL_FOCUSED_COLOR style WINDOW_STYLE_FILLED border 1 bordercolor .5 .5 .5 .5 backcolor .08 .08 .06 1 "
+    "popup onESC { close coop_popmenu; }\n"
+    "itemDef { name head text \"Co-op\" style 0 textscale HEADER_SIZE textstyle ITEM_TEXTSTYLE_SHADOWED rect 20 8 300 24\n"
+    "textalign 0 textalignx 0 textaligny 20 forecolor POPMENU_HEADER_COLOR visible 1 decoration }\n"
+    // not connected
+    LINE("text \"Host: you play the missions, a friend joins you.\"", 40, .22, SHOW("\"none\""))
+    BUTTON("host", "Host", 230, 36, SHOW("\"none\""), "setdvar coop_do host;")
+    LINE("text \"Join: type your friend's invite code here.\"", 78, .22, SHOW("\"none\""))
+    "itemDef { name code type ITEM_TYPE_EDITFIELD text \"Code:\" dvar \"coop_join\" style 1 maxchars 40 maxPaintChars 24 "
+    "rect 20 100 200 20\nborder 1 bordercolor .5 .5 .5 .5 textalign 0 textaligny 15 textalignx 8 textscale .27 "
+    "forecolor .9 .9 .9 1 backcolor .2 .2 .2 .6 visible 1" SHOW("\"none\"")
+    "mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; } }\n"
+    BUTTON("join", "Join", 230, 98, SHOW("\"none\""), "setdvar coop_do join;")
+    // the host, the guest
+    LINE("text \"Your invite code:\"", 40, .25, SHOW("\"host\""))
+    LINE("dvar \"coop_invite\"", 60, .45, SHOW("\"host\""))
+    LINE("text \"Start or resume a mission. Your friend can join at any time.\"", 116, .22, SHOW("\"host\""))
+    LINE("text \"The host's mission opens here by itself.\"", 60, .22, SHOW("\"guest\""))
+    LINE("dvar \"coop_status\"", 92, .22, SHOW("\"host\";\"guest\""))
+    LINE("text \"To play alone again, restart the game.\"", 272, .2, SHOW("\"host\";\"guest\""))
+    // settings
+    LINE("text \"Without a code: a host on this network whose code is off.\"", 120, .2, SHOW("\"none\""))
+    SETTING("online", "Invite code when you host:", 144, SHOW("\"none\""))
+    SETTING("bleedout", "Downed player is back without help after:", 162, SHOW("\"none\";\"host\""))
+    SETTING("key", "Co-op key (tap: mark, hold: bring player 2):", 180, "")
+    SETTING("savekey", "Save key:", 198, SHOW("\"none\";\"host\""))
+    SETTING("loadkey", "Key to load the last save:", 216, SHOW("\"none\";\"host\""))
+    SETTING("borderless", "Window without a frame:", 234, "")
+    SETTING("report", "After a crash, ask to send a report:", 252, "")
+    LINE("dvar \"coop_notice\"", 290, .2, "")
+    BUTTON("bug", "Report bug", 60, 314, "", "setdvar coop_do bug;")
+    BUTTON("close", "Close", 190, 314, "", "close coop_popmenu;")
+    "}\n";
+// clang-format on
 
 static int g_file, g_length; // the open ui/main.menu and its own length
 static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1, ROOM = 0x7fff; // the game reads a menu into 0x8000 bytes

@@ -131,8 +131,8 @@ void TakeValue(const Bytes& b);
 void SendValue(const char* name, const std::string& value); // to the guest
 void Values(bool link); // link: a new one has begun
 void KeepTexts(); // host: the header is about to be written
-void NewTexts();
+void NewTexts();  // guest: a header has come
 void LogState(int time, u32 ps);
-void LogTables();  // guest: a header has come
+void LogTables(); // host
 void LateTexts(); // guest: the level is ready
 void HookSettings();

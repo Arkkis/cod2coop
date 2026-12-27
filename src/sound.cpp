@@ -63,12 +63,12 @@ static DWORD g_songTick;
 
 bool TakeSound(const char* name, const char* value) {
     if (!strcmp(name, "echo")) {
-        g_lateEcho = value;
+        if (strlen(value) < 256) g_lateEcho = value;
         return true;
     }
     if (strcmp(name, "music")) return false;
     int n = 0;
-    if (sscanf(value, "%d %d %n", &g_songAt, &g_songTime, &n) < 2) return true;
+    if (sscanf(value, "%d %d %n", &g_songAt, &g_songTime, &n) < 2 || strlen(value) >= 128) return true;
     g_song = value + n;
     g_songTick = GetTickCount();
     return true;
