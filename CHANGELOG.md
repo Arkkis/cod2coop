@@ -5,6 +5,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 ## Unreleased
 
 - Helping a downed player up works from a little further away, a short break no longer starts it over, and a line on the screen tells when it has begun.
+- Beside a downed player, or looking at them, the screen names the key that helps them up.
+- **Copy** beside the invite code on the Co-op page puts it on the clipboard; the friend's **Paste**, or Ctrl+V in the box, takes it from there.
 - The guest's game no longer crashes when the host's mission starts over or changes at a bad moment.
 
 ## 0.1.2

@@ -255,6 +255,33 @@ static void Above(const float* at, float up, const char* name, const float* colo
     Text(b, G(int, 0xf79138) + x, G(int, 0xf7913c) + y, color);
 }
 
+// The key that the player has for USE, as the game's own hints name it.
+static const char* UseKey() {
+    static char name[256];
+    static DWORD at;
+    if (at && GetTickCount() - at < 1000) return name;
+    at = GetTickCount() | 1;
+    ((void(__cdecl*)())0x4cd850)();
+    int keys;
+    u32 what = (u32) "+activate";
+    __asm__ volatile("call *%0" : "=a"(keys), "+c"(what) : "0"(0x4cdbf0), "S"(name) : "edx", "memory", "cc");
+    if (keys <= 0) strcpy(name, "USE");
+    return name;
+}
+
+// Beside a player who is down, or looking at them: how to help.
+static void HelpHint(const float* at, const float* color) {
+    const float *eye = (float*)0xf79150, *ahead = (float*)0xf7915c;
+    float d[3] = {at[0] - eye[0], at[1] - eye[1], at[2] + 15 - eye[2]};
+    float flat = sqrtf(d[0] * d[0] + d[1] * d[1]), away = sqrtf(flat * flat + d[2] * d[2]);
+    bool close = flat < 115 && fabsf(d[2]) < 100; // HelpUp's reach
+    if (!close && d[0] * ahead[0] + d[1] * ahead[1] + d[2] * ahead[2] < away * 0.97f) return;
+    char b[340];
+    snprintf(b, sizeof b, close ? "Hold %s to help player %d up" : "Go closer and hold %s to help player %d up",
+             UseKey(), g_host ? 2 : 1);
+    Text(b, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.62f, color);
+}
+
 void DrawTags() {
     static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
                        kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
@@ -271,6 +298,7 @@ void DrawTags() {
           : g_host ? "Player 2"
                    : "Player 1",
           down ? kDown : kMate);
+    if (down && !(g_mate.down & (g_host ? 1 : 2))) HelpHint(at, kPlace);
     for (Marker& m : g_mark) {
         if (!m.on) continue;
         bool body = m.ent && Shown(m.ent, at);

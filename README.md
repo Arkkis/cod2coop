@@ -18,8 +18,8 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
 `d3d9.dll` that loads into a game. If you would rather not trust the download, build it yourself (below).
 
 ## Play
-1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (it is also in `coop-invite.txt` beside the game).
-2. Friend: **Co-op**, type the code, **Join**. An address works too (UDP port 27015).
+1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (**Copy** puts it on the clipboard; it is also in `coop-invite.txt` beside the game).
+2. Friend: **Co-op**, type or paste the code, **Join**. An address works too (UDP port 27015).
    On the same network or VPN no code is needed: the host turns **Invite code when you host** off, the friend leaves the code empty and presses **Join**.
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
    At the start the host's mission waits up to 20 seconds for the friend's game to load.

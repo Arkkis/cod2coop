@@ -39,15 +39,17 @@ static const char kPage[] =
     // not connected
     LINE("text \"Host: you play the missions, a friend joins you.\"", 40, .22, SHOW("\"none\""))
     BUTTON("host", "Host", 230, 36, SHOW("\"none\""), "setdvar coop_do host;")
-    LINE("text \"Join: type your friend's invite code here.\"", 78, .22, SHOW("\"none\""))
+    LINE("text \"Join: type or paste your friend's code.\"", 78, .22, SHOW("\"none\""))
     "itemDef { name code type ITEM_TYPE_EDITFIELD text \"Code:\" dvar \"coop_join\" style 1 maxchars 40 maxPaintChars 24 "
     "rect 20 100 200 20\nborder 1 bordercolor .5 .5 .5 .5 textalign 0 textaligny 15 textalignx 8 textscale .27 "
     "forecolor .9 .9 .9 1 backcolor .2 .2 .2 .6 visible 1" SHOW("\"none\"")
     "mouseEnter { play \"mouse_over\"; } action { play \"mouse_click\"; } }\n"
+    BUTTON("paste", "Paste", 230, 67, SHOW("\"none\""), "setdvar coop_do paste;")
     BUTTON("join", "Join", 230, 98, SHOW("\"none\""), "setdvar coop_do join;")
     // the host, the guest
     LINE("text \"Your invite code:\"", 40, .25, SHOW("\"host\""))
     LINE("dvar \"coop_invite\"", 60, .45, SHOW("\"host\""))
+    BUTTON("copy", "Copy", 230, 56, SHOW("\"host\""), "setdvar coop_do copy;")
     LINE("text \"Start or resume a mission. Your friend can join at any time.\"", 116, .22, SHOW("\"host\""))
     LINE("text \"The host's mission opens here by itself.\"", 60, .22, SHOW("\"guest\""))
     LINE("dvar \"coop_status\"", 92, .22, SHOW("\"host\";\"guest\""))

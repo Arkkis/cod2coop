@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <algorithm>
 #include "../core/shared/coop_os.h"
 
 bool g_host, g_guest;
@@ -73,8 +74,11 @@ static void Start(bool host, const char* join, bool menu) {
     Log("role %s", host ? "host" : "guest");
 }
 
+static int __cdecl hTextKey(u32 menu, u32 item, int key);
+
 void CoopInit() {
     HookExit();
+    HookCall(0x4cbccf, (void*)hTextKey);
     char r[16];
     if (const char* e = getenv("COOP_ROLE"))
         snprintf(r, sizeof r, "%s", e);
@@ -200,6 +204,56 @@ static void Change(const std::string& what) {
     ShowSettings();
 }
 
+static bool ToClipboard(const std::string& s) {
+    HWND w = GetForegroundWindow(); // the clipboard wants an owner
+    DWORD p = 0;
+    GetWindowThreadProcessId(w, &p);
+    if (p != GetCurrentProcessId() || !OpenClipboard(w)) return false;
+    EmptyClipboard();
+    HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, s.size() + 1);
+    if (char* to = m ? (char*)GlobalLock(m) : 0) {
+        memcpy(to, s.c_str(), s.size() + 1);
+        GlobalUnlock(m);
+    }
+    bool ok = m && SetClipboardData(CF_TEXT, m);
+    if (m && !ok) GlobalFree(m);
+    CloseClipboard();
+    return ok;
+}
+
+// What a friend copied may have spaces or lines around it.
+static std::string FromClipboard() {
+    std::string s;
+    if (!OpenClipboard(0)) return s;
+    HANDLE h = GetClipboardData(CF_TEXT);
+    if (const char* p = h ? (const char*)GlobalLock(h) : 0) {
+        s.assign(p, strnlen(p, std::min<size_t>(GlobalSize(h), 256)));
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    size_t from = s.find_first_not_of(" \t\r\n");
+    if (from == s.npos) return "";
+    s = s.substr(from, s.find_first_of(" \t\r\n", from) - from);
+    // a code or an address, and it goes into a command
+    for (char c : s)
+        if (!isalnum((u8)c) && !strchr(".:-_", c)) return "";
+    return s.size() > 40 ? "" : s; // the box takes no more
+}
+
+// Ctrl+V while the player types in the box for the code.
+static int __cdecl hTextKey(u32 menu, u32 item, int key) {
+    const char* name = G(char*, item + 0x2c0);
+    if (key == (0x400 | ('V' - '@')) && name && !_stricmp(name, "coop_join")) {
+        std::string s = FromClipboard();
+        if (!s.empty()) {
+            SetDvar("coop_join", s.c_str());
+            G(int, item + 0x2dc) = s.size();
+        }
+        return 1;
+    }
+    return ((int(__cdecl*)(u32, u32, int))0x4ca820)(menu, item, key);
+}
+
 // The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status, coop_invite and the settings.
 static void CoopMenu() {
     static bool made;
@@ -220,8 +274,23 @@ static void CoopMenu() {
     std::string what = DvarText("coop_do");
     bool change = what == "online" || what == "bleedout" || what == "key" || what == "savekey" || what == "loadkey" ||
                   what == "borderless" || what == "report" || what == "update";
-    if (change || what == "bug") SetDvar("coop_do", "");
+    if (change || what == "bug" || what == "copy" || what == "paste") SetDvar("coop_do", "");
     if (what == "bug") ReportBug();
+    static DWORD copied;
+    if (what == "copy") {
+        copied = GetTickCount() | 1;
+        SetDvar("coop_notice", !*invite              ? "There is no invite code yet."
+                               : ToClipboard(invite) ? "The invite code is copied. Paste it to your friend."
+                                                     : "The invite code could not be copied.");
+    } else if (what == "paste") {
+        std::string code = FromClipboard();
+        if (!code.empty()) SetDvar("coop_join", code.c_str());
+        copied = GetTickCount() | 1;
+        SetDvar("coop_notice", code.empty() ? "There is no invite code on the clipboard." : "");
+    } else if (copied && GetTickCount() - copied > 5000) {
+        copied = 0;
+        SetDvar("coop_notice", "");
+    }
     static bool window = g_windowed;
     if (window != g_windowed) {
         window = g_windowed;
