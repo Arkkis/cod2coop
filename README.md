@@ -6,7 +6,7 @@ second player is a real player on the host's game, and their own game shows the 
 A fan project: not made, supported or approved by Activision or Infinity Ward. Call of Duty is a trademark of Activision.
 
 ## Install
-Both players unpack `cod2coop.zip` (`tools/package.sh` makes it) and run the installer:
+Both players download `cod2coop.zip` of the same version from the Releases page, unpack it and run the installer:
 - Windows: `install.bat` (`uninstall.bat` removes the mod)
 - Linux, Steam Proton: `bash install.sh` (`bash install.sh --uninstall`). No launch option is needed.
 
@@ -62,7 +62,10 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
   If you send logs by hand (`coop.log`, `coop-net.log`, `coop.prev.log` from the game before), names and addresses are still in them.
 
 ## Build
-`git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`, and `build/test/d3d9.dll`, which can also do what only tests need (`COOP_TEST`).
+`git submodule update --init`, then `./build.sh` (needs `i686-w64-mingw32-g++`) makes `build/d3d9.dll`, and `build/test/d3d9.dll`, which can also do what only tests need (`COOP_TEST`). `tools/package.sh` makes `build/cod2coop.zip`.
+
+GitHub builds every push that touches the mod (`.github/workflows/build.yml`), and such a push to `main` also releases: a development build while `CHANGELOG.md` has something
+under Unreleased, else the version in `VERSION`, once. To release: run `tools/pair.sh`, give the entries under Unreleased a heading with the version, push. Then raise `VERSION`.
 
 ## How it talks
 - `src/frame.cpp`: a world frame (20 a second) carries only what changed since the newest frame the guest confirmed.

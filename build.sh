@@ -4,6 +4,9 @@
 cd "$(dirname "$0")" && mkdir -p build/{zlib,core,mod,test} || exit 1
 CC=i686-w64-mingw32-gcc CXX=i686-w64-mingw32-g++ JOBS=${JOBS:-4}
 F="-std=c++17 -O2 -mstackrealign -Wall -Wno-misleading-indentation -Wno-cast-function-type"
+# VERSION and, for a development build, COOP_VERSION_SUFFIX (.github/workflows/build.yml); written only when it changes
+v="#define MOD_VERSION \"$(tr -d ' \r\n' < VERSION)$COOP_VERSION_SUFFIX\""
+[ "$(cat build/version.h 2>/dev/null)" = "$v" ] || echo "$v" > build/version.h
 list=$(mktemp) || exit 1; trap 'rm -f "$list"' EXIT
 
 compile() { # <object> <source> <compiler and flags...>: only if the object is older than anything it was made from

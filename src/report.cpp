@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include "../core/src/game.h"
+#include "../build/version.h" // made by build.sh from VERSION
 #include <algorithm>
 #include <ctype.h>
 #include <stdarg.h>

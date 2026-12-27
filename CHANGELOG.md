@@ -1,0 +1,18 @@
+# Changelog
+
+What changed for players, newest first. Changes not yet in a release wait under Unreleased.
+
+## Unreleased
+
+## 0.1.0
+
+The first release: the whole Call of Duty 2 campaign for two players.
+
+- **Co-op** in the main menu: host with an invite code, or on the same network or a VPN without one.
+- The friend is a real player in the host's mission, with their own weapons, health, hurt screen, sounds and music, and can join in the middle of a mission.
+- A downed player can be helped up; the last checkpoint loads when both are down.
+- Marks on enemies and places, the other player on the compass and by name, and a key that brings the friend to the host.
+- Checkpoints, quick save and quick load for two. Co-op keeps its own saves.
+- If the line drops, the host plays on and the friend's game comes back by itself.
+- Crash and bug reports, sent only when you press Send.
+- Installers for Windows and for Linux with Steam Proton.

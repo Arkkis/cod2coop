@@ -15,7 +15,6 @@ extern bool g_windowed;            // the picture is in a window
 void Borderless(bool on);         // the window covers the screen, without a frame
 
 // ---- report.cpp: a text file after a crash or a freeze, and the lines that the crash report is made from
-#define MOD_VERSION "0.1.0"
 void ReportInit(const char* log);
 void ReportEnd(); // the game closes as it should
 void ReportLine(const char* s); // of the log
