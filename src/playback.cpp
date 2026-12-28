@@ -429,6 +429,10 @@ void GuestFrame() {
         GuestSong();
     }
     if (NetUp()) SendInputs();
+    static bool was;
+    bool keys = CoopKey(KEY_SAVE) || CoopKey(KEY_LOAD);
+    if (keys && !was && g_connState == 4) Notice("Only the host can save and load.", false, 4000);
+    was = keys;
 }
 
 // A stream that ended while the level was loading.

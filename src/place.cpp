@@ -289,13 +289,13 @@ static void TankHealth() {
     if (now < hurt) hurt = now;
     if (!g_tankOut && h < g_tankFull - 2000) {
         g_tankOut = now + 15000;
-        Say("Player 2's tank is knocked out for 15 seconds.");
+        Each(1, "Your tank is knocked out for 15 seconds.", "Your friend's tank is knocked out for 15 seconds.");
     }
     if (g_tankOut) {
         h = g_tankFull;
         if (now > g_tankOut || g_tankOut - now > 15000) {
             g_tankOut = 0;
-            Say("Player 2's tank is running again.");
+            Each(1, "Your tank is running again.", "Your friend's tank is running again.");
         }
     } else if (h < g_tankFull && now - hurt > 8000)
         h = g_tankFull;

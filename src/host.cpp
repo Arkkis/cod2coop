@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <algorithm>
 
 bool g_streaming, g_joined;
 int g_first;
@@ -122,7 +123,6 @@ void Alone() {
         g_joined = false;
         if (Link(E1)) Detach(E1);
     }
-    Say("The other player is gone. They can join again.");
 }
 
 #ifdef COOP_TEST
@@ -154,6 +154,10 @@ static void StartWait() {
     g_waiting = true;
     g_waitFrom = g_time;
     g_waitEnd = GetTickCount() + WAIT;
+}
+
+int WaitLeft() {
+    return std::max(0, (int)(g_waitEnd - GetTickCount()) + 999) / 1000;
 }
 
 static void StopWait(const char* why) {
@@ -411,7 +415,7 @@ static void SendEnd() {
         DWORD now = GetTickCount();
         if (!left)
             left = now | 1;
-        else if (now - left > 2000) {
+        else if ((int)(now - left) > 2000) {
             played = false;
             if (NetUp()) NetSendReliable('E', Bytes(1, 0));
             Log("in the main menu; the game's last error: %.300s", (char*)0x748080);

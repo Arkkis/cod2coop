@@ -30,6 +30,20 @@ void Say(const char* s) {
     Log("say: %s", s);
 }
 
+// On one player's screen only: each game leaves out what is for the other one.
+void SayTo(int n, const char* s) {
+    char b[300];
+    snprintf(b, sizeof b, "gm%d \"\x15%s\"", n + 1, s);
+    Tell(b);
+    Log("say to player %d: %s", n + 1, s);
+}
+
+// Something about player n: to them, and to the other one.
+void Each(int n, const char* own, const char* other) {
+    SayTo(n, own);
+    SayTo(!n, other);
+}
+
 void Up(int n, int health) {
     u32 e = Ent(n);
     g_down[n] = false;
@@ -41,12 +55,14 @@ void Up(int n, int health) {
 }
 
 // The mission is lost: the game's own death of player 1 starts it over.
-static void Lose(const char* why) {
+static void Lose(const char* host, const char* guest) {
     Up(0, 0);
     Up(1, 1);
     Flags(E1) |= 5;
     g_over = true;
-    Say(why);
+    ShowBig(host);
+    SendValue("big", guest);
+    Log("lost: %s", host);
     oDie(E0, E0, E0, 100000, 12, 0, 0, 0);
 }
 
@@ -63,7 +79,9 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
     }
     if (g_down[!n] || g_tank) {
         Log("both down");
-        Lose("Both players are down.");
+        const char* why = g_tank ? "Your tank is destroyed. Loading the last checkpoint."
+                                 : "Both of you are down. Loading the last checkpoint.";
+        Lose(why, why);
         return;
     }
     LeaveCannon(e);
@@ -71,7 +89,7 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
     g_help[n] = g_lain[n] = 0;
     Health(e) = 1;
     Flags(e) = (Flags(e) & ~0x20u) | 5; // no more damage, no target for the enemy
-    Say(n ? "Player 2 is down. Hold USE beside them to help." : "Player 1 is down. Hold USE beside them to help.");
+    SayTo(!n, "Your friend is down. Help them up."); // their own screen tells the one who is down
 }
 
 #ifdef COOP_TEST
@@ -181,7 +199,7 @@ static void HelpUp(int dt) {
         bool ride = !g_down[!n] && Link(E0) && Link(E1);
         if (helps) {
             if (!g_help[n])
-                Say(n ? "Helping player 2 up. Keep holding USE." : "Helping player 1 up. Keep holding USE.");
+                Each(n, "Your friend is helping you up.", "Helping your friend up. Keep holding.");
             g_help[n] += dt;
         } else if (ride)
             g_help[n] += dt / 3;
@@ -189,17 +207,23 @@ static void HelpUp(int dt) {
             g_help[n] = std::max(0, g_help[n] - dt / 2);
         if (g_help[n] >= 3000) {
             Up(n, g_maxHealth[n] / 2);
-            Say(n ? "Player 2 is back up." : "Player 1 is back up.");
+            Each(n, "You are back up.", "Your friend is back up.");
         } else if (!helps && !ride && g_reviveTime && (g_lain[n] += dt) >= g_reviveTime) {
-            Lose(n ? "Player 2 died. Nobody helped them up in time." : "Player 1 died. Nobody helped them up in time.");
+            static const char *own = "Nobody helped you up in time. Loading the last checkpoint.",
+                              *other = "Nobody helped your friend up in time. Loading the last checkpoint.";
+            Lose(n ? other : own, n ? own : other);
             return;
         } else if (!g_down[!n] && !Link(E0) && !Link(E1) && d >= 130 * 130 && ShutIn(n) && Bring(n))
-            Say(n ? "Player 2 was shut in, and lies beside player 1 now." : "Player 1 was shut in, and lies beside player 2 now.");
+            Each(n, "You were shut in. You lie beside your friend now.",
+                 "Your friend was shut in. They lie beside you now.");
     }
 }
 
+// Seconds until the one who is down dies. 0: no limit, -1: they get up by themselves on this ride, -2: it is lost.
 int ReviveLeft() {
     int n = g_down[1];
+    if (g_over) return -2;
+    if (g_down[n] && Link(E0) && Link(E1)) return -1;
     return g_down[n] && g_reviveTime ? std::max(1, (g_reviveTime - g_lain[n] + 999) / 1000) : 0;
 }
 
@@ -381,8 +405,8 @@ __asm__(".globl _CmdEntry\n"
         " ret\n");
 
 // What a player picks up is told on their own screen only. The game writes nothing for any other player than the host, and
-// the guest's game gets the host's texts with the stream: player 2's go out as "gm2", and the guest's game leaves out the
-// host's.
+// the guest's game gets the host's texts with the stream: player 2's go out as "gm2", the host's own as "gm1", and each
+// game leaves out the other's. The guest's also leaves out what the game itself tells the host.
 extern "C" void __cdecl Picked(const char* s) {
     if (!g_joined || strncmp(s, "gm ", 3)) return;
     char b[300];
@@ -401,15 +425,16 @@ __asm__(".globl _PickedEntry\n_PickedEntry:\n"
         " pushl %eax\n pushl %eax\n call _Picked\n addl $4,%esp\n popl %eax\n1: ret\n");
 static_assert(E1 == 0x1b160fc, "HealedEntry");
 
-// Guest: a command of the host's game.
-static void __cdecl GuestCommand() {
+// A command of the host's game, in either player's.
+static void __cdecl Command() {
     const char** word = (const char**)0x6bb680;
     auto run = (void(__cdecl*)())0x4a6ad0;
     if (G(u32, 0x6c0280) > 1) {
-        if (!strcmp(word[0], "gm") &&
+        if (g_guest && !strcmp(word[0], "gm") &&
             (!strncmp(word[1], "GAME_PICKUP_", 12) || !strcmp(word[1], "GAME_CANT_GET_PRIMARY_WEAP_MESSAGE")))
             return;
-        if (!strcmp(word[0], "gm2")) {
+        if (!strcmp(word[0], g_guest ? "gm1" : "gm2")) return;
+        if (!strcmp(word[0], g_guest ? "gm2" : "gm1")) {
             const char* was = word[0];
             word[0] = "gm";
             run();
@@ -421,10 +446,8 @@ static void __cdecl GuestCommand() {
 }
 
 void HookPickups() {
-    if (g_guest) {
-        for (u32 c : {0x40f44f, 0x4a7215}) HookCall(c, (void*)GuestCommand);
-        return;
-    }
+    for (u32 c : {0x40f44f, 0x4a7215}) HookCall(c, (void*)Command);
+    if (g_guest) return;
     for (u32 c : {0x5210ba, 0x5216d2, 0x521536, 0x521b9e, 0x521bf3}) HookCall(c, (void*)PickedEntry);
     HookCall(0x52197b, (void*)HealedEntry);
 }

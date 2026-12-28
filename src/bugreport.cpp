@@ -20,10 +20,10 @@ static std::string g_theirs; // the other player's report
 static u32 g_theirsLink;
 static DWORD g_theirsAt;
 
-static void Notice(const char* s) {
+void Notice(const char* s, bool page, int ms) {
     g_notice = s;
-    g_til = GetTickCount() + 12000;
-    Cmd((std::string("set coop_notice \"") + s + "\"").c_str());
+    g_til = GetTickCount() + ms;
+    if (page) Cmd((std::string("set coop_notice \"") + s + "\"").c_str());
     Log("notice: %s", s);
 }
 
@@ -50,7 +50,7 @@ void BugFrame() {
         g_theirs = id;
         g_theirsLink = NetLinkNo();
         g_theirsAt = GetTickCount();
-        Notice("The other player reported a bug. Report bug on the Co-op page adds your log.");
+        Notice("Your friend reported a bug. To add your log, open Co-op and press Report bug.");
     }
     char said[256];
     int r = CoopBugReportResult(said, sizeof said);

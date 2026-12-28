@@ -4,6 +4,17 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- In the first mission each player sees their own co-op keys for a few seconds. The host also sees the keys to save and load.
+- F9 must be held for a second to load the last save. A short press only says so, so that one wrong key no longer throws away what both have played.
+- When the host quits, the guest's Co-op page opens by itself and says why, and what to do if the host restarted the game.
+- The texts for a downed player are large and on a dark band. They call the players "you" and "your friend", and only the one who can help sees which key to hold. Why a rescue failed stands in the middle of the screen.
+- Holding the co-op key shows a bar, and a text says why when it did nothing.
+- The guest is told that only the host can save and load. The host is told why a save is not possible now.
+- The host sees in the game when the friend joins or the connection has a problem, and a countdown while the friend's game loads.
+- The Co-op page has its settings in groups, says what each one does, and answers when a key is changed. New buttons: Stop co-op, and Check for update. Host and Join ask before they end a mission.
+- If the versions differ, the page says who has the older one and what to do. If no connection comes about, it says what to check.
+- Co-op stands above Options in the main menu. In a mission, the menu says that the game goes on while it is open.
+
 ## 0.1.8
 
 - The main menu shows the version of the co-op mod beside the game's, at the bottom right, so that both players can compare theirs.

@@ -21,6 +21,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 static const char LIST[] = "https://api.github.com/repos/Arkkis/cod2coop/releases?per_page=30", FILENAME[] = "d3d9.dll";
 static const DWORD WAIT = 5000; // the most the game's start waits for the list
 static const char AGAIN[] = "COOP_UPDATED", OLDPID[] = "COOP_UPDATED_PID"; // for the game that an update starts
+static const char NOW[] = "COOP_UPDATE_NOW"; // the player asked for it on the Co-op page
 static const wchar_t TITLE[] = L"Call of Duty 2 co-op";
 
 static CoopRelease g_rel;
@@ -49,20 +50,24 @@ static DWORD WINAPI CheckThread(void* p) {
     return 0;
 }
 
-static bool Newer() {
-    auto c = std::make_shared<Check>();
+static HANDLE Look(const std::shared_ptr<Check>& c) {
     c->url = LIST;
 #ifdef COOP_TEST // no test waits for GitHub
     const char* t = getenv("COOP_UPDATE_URL");
-    if (!t) return false;
+    if (!t) return 0;
     c->url = t;
 #endif
     auto* mine = new std::shared_ptr<Check>(c);
     HANDLE h = CreateThread(0, 0, CheckThread, mine, 0, 0);
-    if (!h) {
-        delete mine;
-        return false;
-    }
+    if (!h) delete mine;
+    return h;
+}
+
+// asked: by the player, so no version is skipped.
+static bool Newer(bool asked) {
+    auto c = std::make_shared<Check>();
+    HANDLE h = Look(c);
+    if (!h) return false;
     bool done = WaitForSingleObject(h, WAIT) == WAIT_OBJECT_0;
     CloseHandle(h);
     if (!done || !c->err.empty()) {
@@ -80,7 +85,7 @@ static bool Newer() {
     for (std::string* u : {&g_rel.assetUrl, &g_rel.sumsUrl})
         if (!u->compare(0, 18, "https://127.0.0.1:")) u->erase(4, 1);
 #endif
-    bool skipped = !CoopVersionCompare(skip, g_rel.version.c_str());
+    bool skipped = !asked && !CoopVersionCompare(skip, g_rel.version.c_str());
     Log("update: %s is out%s", g_rel.version.c_str(), skipped ? ", the player skips it" : "");
     return !skipped;
 }
@@ -129,6 +134,51 @@ static std::string Install() {
         return "the new d3d9.dll could not take its place";
     }
     return "";
+}
+
+// ---- from the Co-op page
+static std::shared_ptr<Check> g_look;
+static HANDLE g_looking;
+
+void UpdateLook() {
+    if (g_looking) return;
+    g_look = std::make_shared<Check>();
+    g_looking = Look(g_look);
+    if (!g_looking) g_look->err = "no thread";
+}
+
+int UpdateLooked(std::string& version) {
+    if (!g_look || (g_looking && WaitForSingleObject(g_looking, 0) != WAIT_OBJECT_0)) return 0;
+    if (g_looking) CloseHandle(g_looking);
+    g_looking = 0;
+    auto c = g_look;
+    g_look.reset();
+    if (!c->err.empty()) Log("update: no check (%s)", c->err.c_str());
+    version = c->rel.version;
+    return !c->err.empty() ? -1 : c->found ? 2 : 1;
+}
+
+bool StartAnew(bool update) {
+    char exe[MAX_PATH];
+    GetModuleFileNameA(0, exe, sizeof exe);
+    SetEnvironmentVariableA("COOP_ROLE", "none");
+    SetEnvironmentVariableA(NOW, update ? "1" : 0);
+    SetEnvironmentVariableA(OLDPID, std::to_string(GetCurrentProcessId()).c_str());
+    std::string cmd = GetCommandLineA();
+    STARTUPINFOA si = {};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (CreateProcessA(exe, &cmd[0], 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        Log("the game starts anew");
+        Cmd("quit"); // the new one waits for it
+        return true;
+    }
+    Log("the game did not start anew (error %lu)", GetLastError());
+    SetEnvironmentVariableA(NOW, 0);
+    SetEnvironmentVariableA(OLDPID, 0);
+    return false;
 }
 
 // Returns only if the game did not start again.
@@ -261,7 +311,10 @@ void UpdateCheck() {
         return;
     }
     CoopIniString("update", "check", "ask", s, sizeof s);
-    if (!strncmp(s, "off", 3) || !Newer()) return;
+    char now[4];
+    bool asked = GetEnvironmentVariableA(NOW, now, sizeof now);
+    SetEnvironmentVariableA(NOW, 0);
+    if ((!asked && !strncmp(s, "off", 3)) || !Newer(asked)) return;
     Ask();
     if (g_pick == SKIP) CoopIniWrite("update", "skip", g_rel.version.c_str());
     if (g_pick != INSTALL) {

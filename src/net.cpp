@@ -131,6 +131,7 @@ static bool g_isHost;
 // each link has a number; the game's side sees it as up once it has taken it
 static std::atomic<u32> g_linkNo, g_taken;
 static char g_status[256], g_invite[64];
+static std::atomic<bool> g_hasCode; // host: friends join by a code
 
 bool NetUp() {
     return g_linked && g_taken == g_linkNo;
@@ -148,6 +149,11 @@ void NetStatus(char* status, char* invite, int size) {
     snprintf(invite, size, "%s", g_invite);
 }
 
+bool NetOnline() {
+    return g_hasCode;
+}
+
+// For the menu: one line, or two with a line end between them.
 static void Status(const char* s) {
     {
         std::lock_guard<std::mutex> l(g_mx);
@@ -682,6 +688,16 @@ static void SendWaiting(u32 now) {
     }
 }
 
+// Why the link ended stays on the guest's page while it tries again by itself.
+static bool g_kept;
+
+static void Trying(const char* s) {
+    static std::string last;
+    if (!g_kept) return Status(s);
+    if (last != s) Log("still trying: %s", s);
+    last = s;
+}
+
 static bool g_fromMenu;
 static char g_to[128]; // what the player typed in the menu
 static bool g_search;  // for a host on this network
@@ -728,7 +744,7 @@ static bool GuestSocket(u32 now) {
             got = true;
         }
         if (!got) {
-            Status(r ? "No answer from the code server. Trying again."
+            Trying(r ? "No answer from the code server. Trying again."
                      : "No game has that code. Check it, or ask for a new one.");
             return false;
         }
@@ -741,7 +757,7 @@ static bool GuestSocket(u32 now) {
         CoopFormatIPv4(code.ip, addr, sizeof addr);
         snprintf(addr + strlen(addr), sizeof addr - strlen(addr), ":%u", code.port);
         if (ResolvePeer(addr) != 1 || !Join(now)) {
-            Status("The connection could not be opened. Trying again.");
+            Trying("The connection could not be opened. Trying again.");
             return false;
         }
         NatJoinStart(code, now);
@@ -753,7 +769,7 @@ static bool GuestSocket(u32 now) {
         r = ResolvePoll();
     }
     if (r == 1 && Join(now)) return true;
-    Status("That address was not found. Check it.");
+    Trying("That address was not found. Check it.");
     return false;
 }
 
@@ -762,16 +778,26 @@ static void NewId() {
     while (!g_myId || g_myId == was) CoopRandom(&g_myId, 4);
 }
 
+// Of the other game. It comes from the network and goes into a line of the menu.
+static std::string Version(const Hello& e) {
+    std::string v(e.version, strnlen(e.version, sizeof e.version));
+    for (char c : v)
+        if (!isalnum((u8)c) && c != '.' && c != '-') return "";
+    return v;
+}
+
+static const char* HowToUpdate(bool newer) {
+    return newer ? "Restart the game and press Install." : "They must restart the game and press Install.";
+}
+
 // Two versions of the mod that understand each other may still play differently: the players should know.
 static void Connected(const Hello& e) {
-    std::string theirs(e.version, strnlen(e.version, sizeof e.version));
-    // it comes from the network and goes into a line of the menu
-    for (char c : theirs)
-        if (!isalnum((u8)c) && c != '.' && c != '-') return Status("Connected.");
-    if (theirs == MOD_VERSION) return Status("Connected.");
-    char text[160];
-    snprintf(text, sizeof text, "Connected. You have version %s, the other player %s.", MOD_VERSION,
-             theirs.empty() ? "an older one" : theirs.c_str());
+    std::string theirs = Version(e);
+    if (theirs.empty() || theirs == MOD_VERSION) return Status("Connected.");
+    bool newer = CoopVersionCompare(theirs.c_str(), MOD_VERSION) > 0;
+    char text[200];
+    snprintf(text, sizeof text, "Connected. Your friend has %s version (%s, you have %s).\n%s",
+             newer ? "a newer" : "an older", theirs.c_str(), MOD_VERSION, HowToUpdate(newer));
     Status(text);
 }
 
@@ -793,8 +819,12 @@ static void Greeted(const Hello& e, const sockaddr_in& from, u32 now, bool& othe
     }
     if (!same && !g_linked) {
         other = true;
-        Status(e.proto > PROTO ? "The other player has a newer version of the mod. Update yours."
-                               : "The other player has an older version of the mod. They must update.");
+        bool newer = e.proto > PROTO;
+        std::string theirs = Version(e);
+        char text[200];
+        snprintf(text, sizeof text, "Your friend has %s version (%s%syou have %s).\n%s", newer ? "a newer" : "an older",
+                 theirs.c_str(), theirs.empty() ? "" : ", ", MOD_VERSION, HowToUpdate(newer));
+        Status(text);
     }
 }
 
@@ -827,14 +857,17 @@ static void Run() {
     bool online = g_isHost && (on[0] ? atoi(on) != 0 : g_fromMenu), open = false, coded = false, other = false;
     static u8 b[4096];
     sockaddr_in from;
-    u32 lastHello = 0, tryAt = now;
-    const char* wait =
-        g_isHost ? online ? "Getting an invite code..." : "Waiting for the other player." : "Connecting...";
+    u32 lastHello = 0, tryAt = now, since = now; // since: the guest has been trying
+    const char* wait = g_isHost ? online ? "Getting an invite code..." : "Waiting for your friend." : "Connecting...";
+    static char router[160];
+    g_hasCode = online;
     Status(wait);
     g_running = true;
     // the host keeps its port, and with it the invite code
     auto drop = [&](const char* why) {
         Status(why);
+        g_kept = !g_isHost;
+        since = NowMs();
         g_linked = false;
         NewId();
         if (!g_isHost) {
@@ -870,6 +903,7 @@ static void Run() {
             g_fromMenu = true;
             other = false;
             drop(wait);
+            g_kept = false;
             tryAt = now;
         }
         // nobody answers: look the code up again
@@ -888,7 +922,8 @@ static void Run() {
                 if (g_isHost) Status("The game's network port is in use. Close the other game.");
                 continue;
             }
-            Status(g_search ? "Looking for a host without an invite code on this network..." : wait);
+            if (g_isHost || now - since < 20000)
+                Trying(g_search ? "Looking for your friend's game on this network..." : wait);
             if (online) {
                 // up to 0.1.2 it held the code's key; now each start of the game makes a new one
                 remove("coop-host.key");
@@ -915,7 +950,10 @@ static void Run() {
             if (!g_linked || h.conn != g_conn || n < (int)sizeof h + SEAL || !Sealed(b, n)) continue;
             if (PeerMatch(from) != 1) AdoptPeer(from);
             if (h.kind == BYE) {
-                drop(g_isHost ? "The other player left. They can join again." : "The host left. Trying to join again.");
+                drop(g_isHost        ? "Your friend left. They can join again."
+                     : g_key.empty() ? "The host left. You join again by yourself when they are back."
+                                     : "The host left. You join again by yourself when they are back.\n"
+                                       "If they restarted the game, ask for the new code.");
                 break;
             }
             Received(b, n - SEAL);
@@ -928,18 +966,27 @@ static void Run() {
         if (!open) continue;
         NatFrame(now, online, !g_isHost && !g_linked);
         if (NatTakeNotice(text, sizeof text)) {
-            if (g_linked || other)
-                Log("%s", text);
-            else
-                Status(text);
+            Log("%s", text);
+            if (g_isHost) { // the one thing it tells: the router gives every friend another port
+                snprintf(router, sizeof router,
+                         "Your router may block friends who join by code.\nIf they cannot join, forward UDP port %d.",
+                         COOP_PORT);
+                if (!g_linked && !other) Status(router);
+            }
         }
         if (online && !coded && NatInviteText(text, sizeof text)) {
             coded = true;
             ShowInvite(text);
-            if (!g_linked && !other) Status("Waiting for the other player.");
+            if (!g_linked && !other) Status(*router ? router : "Waiting for your friend.");
             Log("the invite code is in coop-invite.txt");
         }
+        if (g_linked) g_kept = other = false;
         if (!g_linked) {
+            if (!g_isHost && !other && now - since > 20000)
+                Trying(g_search ? "No game found on this network yet. The host's game must run,\n"
+                                  "play over the same network, and be let through the firewall."
+                                : "Still connecting. Check that the host's game is running, that\n"
+                                  "the code is right, and that no firewall blocks the game.");
             if (!g_isHost && now - lastHello >= (g_search ? 500u : 250u)) {
                 lastHello = now;
                 g_search ? CallAround() : SendHello(HELLO);
@@ -948,8 +995,10 @@ static void Run() {
         }
         if (PeerSilent(now)) {
             Log("nothing received for %d ms", COOP_TIMEOUT_MS);
-            drop(g_isHost ? "The connection was lost. The other player can join again."
-                          : "The connection was lost. Trying to join again.");
+            drop(g_isHost        ? "The connection was lost. Your friend can join again."
+                 : g_key.empty() ? "The connection was lost. Trying to join again."
+                                 : "The connection was lost. Trying to join again.\n"
+                                   "If the host restarted the game, ask for the new code.");
             continue;
         }
         if (g_isHost) SendFrameNow(now);

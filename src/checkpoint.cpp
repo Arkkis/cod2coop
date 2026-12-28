@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "coop.h"
 #include <windows.h>
+#include <algorithm>
 
 struct Kept {
     char map[64];
@@ -313,33 +314,58 @@ static int Request(const char* name) {
     return r;
 }
 
+static void Hint(const char* s) {
+    Notice(s, false, 4000);
+}
+
 static void SaveNow() {
     static int turn;
-    if (g_down[0] || g_down[1]) return Say("Not while a player is down.");
+    if (g_down[0] || g_down[1]) return Hint("Cannot save while a player is down.");
     if (Health(E0) * 3 < g_maxHealth[0] || (g_joined && Health(E1) * 3 < g_maxHealth[1]))
-        return Say("Not while a player is badly hurt.");
+        return Hint("Cannot save while a player is badly hurt.");
     char name[64];
     snprintf(name, sizeof name, "autosave\\%s-coop%d", MapName(), turn++ % 3 + 1);
     int r = Request(name);
     Log("save key: %s, %d", name, r);
-    Say(r < 0 ? "The game cannot save now." : "Saved.");
+    if (r < 0) Hint("The game cannot save now."); // else it says "Game Saved" itself
+}
+
+// A load takes both players back, so its key must be held.
+static const int LOADHOLD = 1000;
+static int g_loadHeld; // ms
+
+int LoadHeld() {
+    return g_loadHeld * 100 / LOADHOLD;
 }
 
 void SaveKeys() {
-    static bool was[KEYS];
-    static DWORD last;
-    for (int k : {(int)KEY_SAVE, (int)KEY_LOAD}) {
-        bool now = CoopKey(k), press = now && !was[k];
-        was[k] = now;
-        // 1c60f54, 1c60f58: the mission has failed and the last checkpoint is about to load
-        if (!press || g_connState != 4 || g_waiting || *g_nextMap || G(int, 0x1c60f54) || G(int, 0x1c60f58)) continue;
-        if (GetTickCount() - last < 2000) continue;
-        last = GetTickCount();
-        if (k == KEY_SAVE)
-            SaveNow();
-        else {
-            Log("reload key");
-            Cmd("loadgame_continue");
-        }
+    static bool save, load;
+    static DWORD last, since; // since: the reload key is held, 0 once it has done its work
+    DWORD now = GetTickCount();
+    bool s = CoopKey(KEY_SAVE), l = CoopKey(KEY_LOAD), saves = s && !save, loads = l && !load, up = !l && load;
+    save = s;
+    load = l;
+    g_loadHeld = 0;
+    // 1c60f54, 1c60f58: the mission has failed and the last checkpoint is about to load
+    if (g_connState != 4 || g_waiting || *g_nextMap || G(int, 0x1c60f54) || G(int, 0x1c60f58)) {
+        since = 0;
+        return;
+    }
+    if (saves && now - last >= 2000) {
+        last = now;
+        SaveNow();
+    }
+    if (loads && now - last >= 2000) since = now | 1;
+    if (!since) return;
+    if (up) {
+        since = 0;
+        Hint(("Hold " + KeyName(KEY_LOAD) + " to load the last save.").c_str());
+    } else if ((int)(now - since) < LOADHOLD)
+        g_loadHeld = std::max(0, (int)(now - since));
+    else {
+        since = 0;
+        last = now;
+        Log("reload key");
+        Cmd("loadgame_continue");
     }
 }

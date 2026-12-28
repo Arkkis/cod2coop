@@ -23,7 +23,14 @@ struct Mate {
 static Marker g_mark[2];
 static Mate g_mate;
 static int g_helped; // percent: how far the one who is down has been helped up
-static int g_left;   // seconds until they die, or 0
+static int g_left;   // seconds until they die, or what else ReviveLeft tells
+static std::string g_big; // in the middle of the screen, why the mission starts over
+static DWORD g_bigAt;
+
+void ShowBig(const char* s) {
+    g_big = s;
+    g_bigAt = GetTickCount();
+}
 
 // ---- the key
 
@@ -53,6 +60,12 @@ bool SetKey(int key, const char* k) {
     return true;
 }
 
+// What the player has to press, or "" for none.
+std::string KeyName(int key) {
+    int k = g_keys[key];
+    return !k ? "" : k >= VK_F1 && k <= VK_F12 ? "F" + std::to_string(k - VK_F1 + 1) : std::string(1, (char)k);
+}
+
 static bool OurWindow() {
     DWORD p = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &p);
@@ -67,6 +80,16 @@ std::string PressedKey() {
     for (int f = 1; f <= 12; f++)
         if (GetAsyncKeyState(VK_F1 + f - 1) & 0x8000) return "F" + std::to_string(f);
     return "";
+}
+
+// A key is pressed that SetKey does not take. Return and Escape are the menu's own.
+bool OtherKey() {
+    if (!OurWindow()) return false;
+    for (int k = VK_BACK; k < 0xff; k++)
+        if (k != VK_RETURN && k != VK_ESCAPE && !(k >= '0' && k <= 'Z' && isalnum(k)) && !(k >= VK_F1 && k <= VK_F12) &&
+            (GetAsyncKeyState(k) & 0x8000))
+            return true;
+    return false;
 }
 
 // Not while the player types, is in a menu, or in another window.
@@ -115,13 +138,18 @@ static void Mark(int n) {
     Log("player %d marks %s at %.0f %.0f %.0f", n + 1, enemy ? "an enemy" : "a place", m.at[0], m.at[1], m.at[2]);
 }
 
-static void Regroup() {
-    if (g_down[0] || g_down[1])
-        Say("Help the one who is down first.");
+// Player n asked for it, and is told when it cannot be.
+static void Regroup(int n) {
+    if (g_down[n])
+        SayTo(n, "You are down. Your friend has to help you up first.");
+    else if (g_down[!n])
+        SayTo(n, "Help your friend up first.");
     else if (Bring())
-        Say("Player 2 is back beside player 1.");
-    else if (!Riding(E0) && !Riding(E1))
-        Say("There is no room for player 2 here.");
+        Each(1, "You are beside your friend now.", "Your friend is beside you now.");
+    else if (Riding(E0) || Riding(E1))
+        SayTo(n, "You cannot be brought together on this ride.");
+    else
+        SayTo(n, n ? "There is no room for you beside your friend." : "There is no room for your friend beside you.");
 }
 
 // The key of a player at a time: a tap marks, holding brings player 2.
@@ -135,10 +163,10 @@ void KeyIs(int n, bool held, int time) {
             done[n] = false;
         } else if (!done[n] && time - since[n] >= HOLD) {
             done[n] = true;
-            Regroup();
+            Regroup(n);
         }
     } else if (since[n]) {
-        if (!done[n] && time - since[n] < 700) Mark(n);
+        if (!done[n]) time - since[n] < 700 ? Mark(n) : SayTo(n, "Hold the key until the bar is full.");
         since[n] = 0;
     }
 }
@@ -215,6 +243,10 @@ bool TakeTag(const char* name, const char* v) {
         g_left = atoi(v);
         return true;
     }
+    if (!strcmp(name, "big")) {
+        ShowBig(v);
+        return true;
+    }
     if (strcmp(name, "mark0") && strcmp(name, "mark1")) return false;
     Marker& m = g_mark[name[4] - '0'];
     m.on = sscanf(v, "%f %f %f %d", &m.at[0], &m.at[1], &m.at[2], &m.ent) == 4;
@@ -262,15 +294,31 @@ static u32 Bits(float f) {
     return u;
 }
 
-static void Text(const char* s, float x, float y, const float* color) {
+static void Box(float x, float y, float w, float h, const float* color) {
+    u32 white = G(u32, 0x1107440);
+    if (white)
+        ((void(__cdecl*)(float, float, float, float, float, float, float, float, const float*, u32))G(u32, 0x617b5c))(
+            x, y, w, h, 0, 0, 1, 1, color, white);
+}
+
+// Around the middle x; band: on a dark one.
+static void Text(const char* s, float x, float y, const float* color, float size = 0.32f, bool band = false) {
+    static const float kBand[4] = {0, 0, 0, 0.6f};
     u32 font = G(u32, 0x1107458);
     if (!font) return;
-    float scale = 0.32f * G(float, 0x793944);
+    float scale = size * G(float, 0x793944);
     int w;
     __asm__ volatile("pushl %2\n pushl $0\n pushl %1\n call *%0\n addl $12,%%esp"
                      : "=a"(w)
                      : "r"(s), "r"(Bits(scale)), "0"(0x4c3720), "S"(font)
                      : "ecx", "edx", "memory", "cc");
+    float most = G(int, 0xf79140) * 0.94f;
+    if (w > most) {
+        scale *= most / w;
+        w = most;
+    }
+    float high = 48 * scale; // of a line
+    if (band) Box(x - w / 2 - high / 2, y - high, w + high, high * 1.4f, kBand);
     // 5: the place counts in the screen's own points
     u32 args[7] = {(u32)s, 0x7fffffff, Bits(x - w / 2), Bits(y), Bits(scale), (u32)color, 3};
     u32* p = args;
@@ -304,6 +352,11 @@ static void Above(const float* at, float up, const char* name, const float* colo
     Text(b, G(int, 0xf79138) + x, G(int, 0xf7913c) + y, color);
 }
 
+// In the middle, at a part of the screen's height.
+static void Line(const char* s, float y, const float* color, float size = 0.32f) {
+    Text(s, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * y, color, size, true);
+}
+
 // The key that the player has for USE, as the game's own hints name it.
 static const char* UseKey() {
     static char name[256];
@@ -326,21 +379,22 @@ static void HelpHint(const float* at, const float* color) {
     bool close = flat < 115 && fabsf(d[2]) < 100; // HelpUp's reach
     if (!close && d[0] * ahead[0] + d[1] * ahead[1] + d[2] * ahead[2] < away * 0.97f) return;
     char b[340];
-    snprintf(b, sizeof b, close ? "Hold %s to help player %d up" : "Go closer and hold %s to help player %d up",
-             UseKey(), g_host ? 2 : 1);
-    Text(b, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.62f, color);
+    snprintf(b, sizeof b, close ? "Hold %s to help your friend up" : "Go closer and hold %s to help your friend up",
+             UseKey());
+    Line(b, 0.62f, color);
 }
 
-static void Box(float x, float y, float w, float h, const float* color) {
-    u32 white = G(u32, 0x1107440);
-    if (white)
-        ((void(__cdecl*)(float, float, float, float, float, float, float, float, const float*, u32))G(u32, 0x617b5c))(
-            x, y, w, h, 0, 0, 1, 1, color, white);
+static void Bar(float y, float percent, const float* color) {
+    static const float kBack[4] = {0, 0, 0, 0.6f};
+    float sw = G(int, 0xf79140), sh = G(int, 0xf79144), w = sh * 0.3f, h = sh * 0.014f, edge = std::max(1.f, sh / 480);
+    float x = G(int, 0xf79138) + (sw - w) / 2;
+    y = G(int, 0xf7913c) + sh * y;
+    Box(x - edge, y - edge, w + 2 * edge, h + 2 * edge, kBack);
+    Box(x, y, w * std::min(100.f, percent) / 100, h, color);
 }
 
 // For both players, under the hint: how far the one who is down has been helped up.
 static void HelpBar(bool me, const float* color) {
-    static const float kBack[4] = {0, 0, 0, 0.6f};
     static float shown;
     static DWORD last;
     DWORD now = GetTickCount();
@@ -351,49 +405,106 @@ static void HelpBar(bool me, const float* color) {
         return;
     }
     shown += std::min(step, std::max(-step, g_helped - shown));
-    float sw = G(int, 0xf79140), sh = G(int, 0xf79144), w = sh * 0.3f, h = sh * 0.014f, edge = std::max(1.f, sh / 480);
-    float x = G(int, 0xf79138) + (sw - w) / 2, y = G(int, 0xf7913c) + sh * 0.64f;
-    if (me) Text("Getting up", x + w / 2, G(int, 0xf7913c) + sh * 0.62f, color);
-    Box(x - edge, y - edge, w + 2 * edge, h + 2 * edge, kBack);
-    Box(x, y, w * std::min(100.f, shown) / 100, h, color);
+    if (me) Line("Getting up", 0.62f, color);
+    Bar(0.64f, shown, color);
 }
 
-// For both players: how long the other one has to help.
-static void TimeLeft(bool me, const float* color) {
-    if (g_left <= 0) return;
-    char b[80];
-    const char* s = g_left == 1 ? "" : "s";
+// For both players while one is down: what happens now, and how long the other one has to help.
+static void TimeLeft(bool me) {
+    static const float kMe[4] = {1, 0.9f, 0.4f, 1}, kOther[4] = {1, 1, 1, 1};
+    if (g_left < -1) return;
+    char b[120] = "", left[40] = "";
+    if (g_left > 0) snprintf(left, sizeof left, "%d second%s left", g_left, g_left == 1 ? "" : "s");
     if (me)
-        snprintf(b, sizeof b, "You are down. %d second%s left to help you up", g_left, s);
-    else
-        snprintf(b, sizeof b, "%d second%s left to help player %d up", g_left, s, g_host ? 2 : 1);
-    Text(b, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.57f, color);
+        snprintf(b, sizeof b, "You are down. %s%s%s",
+                 g_left < 0 ? "You get up by yourself on this ride." : "Your friend can help you up.",
+                 *left ? " " : "", *left ? (std::string(left) + ".").c_str() : "");
+    else if (g_left < 0)
+        snprintf(b, sizeof b, "Your friend gets up by themselves on this ride.");
+    else if (*left)
+        snprintf(b, sizeof b, "%s to help your friend up", left);
+    if (*b) Line(b, 0.56f, me ? kMe : kOther, me ? 0.45f : 0.36f);
+}
+
+// While the co-op key is held to bring the players together. A tap marks, and shows no bar.
+static void HoldBar(const float* color) {
+    static DWORD since;
+    DWORD now = GetTickCount();
+    if (!CoopKey())
+        since = 0;
+    else if (!since)
+        since = now | 1;
+    int held = since ? now - since : 0;
+    if (held < 300 || held > HOLD) return;
+    Line(g_host ? "Bringing your friend to you..." : "Going to your friend...", 0.7f, color);
+    Bar(0.72f, held * 100.f / HOLD, color);
+}
+
+// Once, when both play and this player has taken their first steps: the keys of co-op.
+static void Lesson(const float* color) {
+    static DWORD since, shown;
+    static float from[3];
+    static bool done;
+    if (done || g_waiting || g_mate.down & 3) return;
+    const float* eye = (float*)0xf79150;
+    DWORD now = GetTickCount() | 1;
+    if (!since) since = now;
+    if (now - since < 9000) { // the mission's black start picture
+        memcpy(from, eye, 12);
+        return;
+    }
+    float went = fabsf(eye[0] - from[0]) + fabsf(eye[1] - from[1]);
+    if (!shown && (went > 30 || now - since > 25000)) shown = now;
+    if (!shown) return;
+    if (now - shown > 12000) {
+        done = true;
+        return;
+    }
+    std::string k = KeyName(0), save = KeyName(1), load = KeyName(2), b;
+    if (!k.empty()) {
+        b = "Tap " + k + ": mark an enemy or a place.  Hold " + k +
+            (g_host ? ": bring your friend to you." : ": go to your friend.");
+        Line(b.c_str(), 0.25f, color, 0.36f);
+    }
+    if (!g_host) return;
+    b = save.empty() ? "" : save + ": save the game.";
+    if (!load.empty()) b += (b.empty() ? "" : "  ") + ("Hold " + load) + ": load the last save.";
+    if (!b.empty()) Line(b.c_str(), 0.31f, color, 0.36f);
 }
 
 void DrawTags() {
     static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
                        kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
-    if (!g_notice.empty())
-        Text(g_notice.c_str(), G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.2f,
-             kPlace);
+    if (!g_notice.empty()) Line(g_notice.c_str(), 0.2f, kPlace);
+    int load = LoadHeld();
+    if (load > 15) {
+        Line("Loading the last save...", 0.7f, kPlace);
+        Bar(0.72f, load, kPlace);
+    }
     if (!NetUp() || !(g_mate.down & 4)) return;
     float at[3];
     // each game shows the other player as entity 1
     if (!Shown(1, at)) memcpy(at, g_host ? Origin(E1) : g_mate.at, 12);
     bool down = g_mate.down & (g_host ? 2 : 1);
     Above(at, down ? 30 : 80,
-          down     ? (g_host ? "Player 2 is down" : "Player 1 is down")
-          : g_host ? "Player 2"
-                   : "Player 1",
-          down ? kDown : kMate);
+          down ? "Friend is down" : "Friend", down ? kDown : kMate);
     if (down && !g_over && !(g_mate.down & (g_host ? 1 : 2))) HelpHint(at, kPlace);
-    HelpBar(g_mate.down & (g_host ? 1 : 2), kPlace);
-    TimeLeft(g_mate.down & (g_host ? 1 : 2), kDown);
+    bool me = g_mate.down & (g_host ? 1 : 2);
+    HelpBar(me, kPlace);
+    if (me || down) TimeLeft(me);
+    if (load <= 15) HoldBar(kPlace);
+    Lesson(kPlace);
     for (Marker& m : g_mark) {
         if (!m.on) continue;
         bool body = m.ent && Shown(m.ent, at);
         Above(body ? at : m.at, body ? 80 : 10, m.ent ? "Enemy" : "Here", m.ent ? kEnemy : kPlace);
     }
+}
+
+// Over the mission's own pictures too.
+void DrawBig() {
+    static const float color[4] = {1, 0.9f, 0.4f, 1};
+    if (!g_big.empty() && GetTickCount() - g_bigAt < 6000) Line(g_big.c_str(), 0.45f, color, 0.45f);
 }
 
 static void __cdecl HostDraw() {
@@ -404,9 +515,12 @@ static void __cdecl HostDraw() {
 // After the mission's own texts and its black start picture.
 static void __cdecl HostDrawLast() {
     static const float color[4] = {1, 0.85f, 0.3f, 0.9f};
-    if (g_waiting)
-        Text("Waiting for the other player", G(int, 0xf79138) + G(int, 0xf79140) / 2,
-             G(int, 0xf7913c) + G(int, 0xf79144) * 0.3f, color);
+    if (g_waiting) {
+        char b[64];
+        snprintf(b, sizeof b, "Waiting for your friend: %d", WaitLeft());
+        Line(b, 0.3f, color);
+    }
+    DrawBig();
     ((void(__cdecl*)())0x4bf340)();
 }
 

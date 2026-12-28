@@ -60,7 +60,8 @@ void NetStart(bool host, const char* join, bool menu);
 void NetJoin(const char* join); // guest: leaves what it was joining and joins this one, as from the menu
 bool NetUp();
 bool NetTake();                                       // true once for each new link, which counts as up from then on
-void NetStatus(char* status, char* invite, int size); // for the menu
+void NetStatus(char* status, char* invite, int size); // for the menu; status: up to two lines
+bool NetOnline();                                     // host: friends join by a code
 char NetHead();                                       // guest: the type of the record waiting first, or 0
 void NetSendReliable(char type, const Bytes& d);      // host: arrives once, in order, before any frame sent after it
 void NetSendFrame(Frame& f);                          // host: may be lost

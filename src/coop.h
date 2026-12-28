@@ -18,6 +18,7 @@ extern bool g_between;   // the guest waits on the screen between two missions
 extern bool g_waiting;   // the mission crawls until the guest has loaded it
 extern u32 g_restarts;   // counts the streams: a new one begins with every mission, load and link
 void Alone();            // the guest is gone
+int WaitLeft();          // seconds until the mission starts without the guest
 void HostLink();
 void HostFrame();
 void HookHost();
@@ -55,13 +56,15 @@ extern int g_red, g_redEnd;
 void Tell(const char* s); // a server command for the guest
 void TellSound(const char* alias); // only the guest hears it
 void Say(const char* s);  // a message on both screens
+void SayTo(int n, const char* s); // on player n's only
+void Each(int n, const char* own, const char* other); // one for player n, another one for their friend
 extern bool g_over; // both were down, the mission is lost
 extern int g_upAt; // when player 1 last got up
 void Up(int n, int health);
 // instead of the game's death
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
 void Downed(); // each server frame
-int ReviveLeft(); // seconds until the one who is down dies, or 0
+int ReviveLeft(); // seconds until the one who is down dies; 0: no limit, -1: they get up by themselves, -2: too late
 int HelpedUp(); // how far the one who is down has been helped up, in percent
 void HurtScreen(u32 huds);
 void SetReviveTime(int seconds); // until a downed player dies without help; 0: never
@@ -84,6 +87,7 @@ extern bool g_loaded; // a save was loaded since the last server frame
 const char* MapName();
 void FindKept();
 void SaveKeys(); // host, each picture: the save and reload keys
+int LoadHeld();  // how far the reload key has been held, in percent
 void Join(bool all);
 void HookCheckpoints();
 
@@ -125,6 +129,10 @@ enum { KEY_COOP, KEY_SAVE, KEY_LOAD, KEYS };
 bool CoopKey(int key = KEY_COOP); // held now
 bool SetKey(int key, const char* name); // false: no such key, or another one has it
 std::string PressedKey();
+bool OtherKey();              // one that SetKey does not take is pressed
+std::string KeyName(int key); // or "" for none
+void ShowBig(const char* s);  // in the middle of this player's screen
+void DrawBig();
 void HostKey();                       // each picture
 void KeyIs(int n, bool held, int time);
 void Tags(); // each server frame
@@ -139,6 +147,7 @@ void HookTags();
 void ReportBug();
 void BugFrame(); // each frame, menus too
 extern std::string g_notice; // for this player only, drawn for a while
+void Notice(const char* s, bool page = true, int ms = 12000); // page: on the Co-op page too
 
 // ---- settings.cpp: settings and aim names that the guest is told of
 u32 Dvar(const char* name); // the game's setting, or 0

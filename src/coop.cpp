@@ -133,7 +133,7 @@ static std::string Kept(const char* key, const char* def, const char* section = 
 }
 
 static void ShowSettings() {
-    SetDvar("coop_online", atoi(g_online.c_str()) ? "yes" : "no");
+    SetDvar("coop_online", atoi(g_online.c_str()) ? "internet (code)" : "same network");
     SetDvar("coop_revive", atoi(g_revive.c_str()) ? (g_revive + " seconds").c_str() : "never");
     for (int k = 0; k < KEYS; k++) SetDvar((std::string("coop_") + KEYNAMES[k]).c_str(), g_keyName[k].c_str());
     SetDvar("coop_report", g_report == "off" ? "no" : "yes");
@@ -159,6 +159,13 @@ static void LoadSettings() {
     }
     SetReviveTime(atoi(g_revive.c_str()));
     ShowSettings();
+}
+
+// A line on the page, for five seconds.
+static DWORD g_noteAt;
+static void Note(const char* s) {
+    g_noteAt = GetTickCount() | 1;
+    SetDvar("coop_notice", s);
 }
 
 // Only the main menu can start the picture anew at once; in a mission it waits for the next start.
@@ -210,16 +217,27 @@ static void Change(const std::string& what) {
         til = GetTickCount() + 10000;
         key = k;
         SetDvar(("coop_" + what).c_str(), "press a key");
+        Note("Press a letter, a digit or F1 to F12.");
         return;
     } else {
         if (!til) return;
         std::string name = PressedKey();
-        if (name.empty() && (int)(til - GetTickCount()) > 0) return;
+        if (name.empty() && (int)(til - GetTickCount()) > 0) {
+            static bool was;
+            bool other = OtherKey();
+            if (other && !was) Note("That key cannot be used. Press a letter, a digit or F1 to F12.");
+            was = other;
+            return;
+        }
         til = 0;
-        if (!name.empty() && SetKey(key, name.c_str())) {
+        if (name.empty())
+            Note("No key was pressed. The old one stays.");
+        else if (SetKey(key, name.c_str())) {
             g_keyName[key] = name;
             CoopIniWrite("coop", KEYNAMES[key], name.c_str());
-        }
+            Note("");
+        } else
+            Note("That key is already in use. The old one stays.");
     }
     ShowSettings();
 }
@@ -280,43 +298,111 @@ static std::string JoinText() {
     return to.find_first_not_of(' ') == std::string::npos ? "" : to;
 }
 
+// What waits for a yes on the page.
+static std::string g_ask;
+
+static void Ask(const char* what, const std::string& question) {
+    g_ask = what;
+    SetDvar("coop_ask", question.c_str());
+}
+
+// Two lines of the page.
+static void ShowStatus(const char* s) {
+    std::string first(s, strcspn(s, "\n"));
+    SetDvar("coop_status", first.c_str());
+    SetDvar("coop_status2", s[first.size()] ? s + first.size() + 1 : "");
+}
+
+// The host sees in the mission too what the page says about the friend.
+static void TellHost(const std::string& was, std::string s) {
+    static const char kOn[] = "Connected.";
+    bool on = !s.compare(0, sizeof kOn - 1, kOn), before = !was.compare(0, sizeof kOn - 1, kOn);
+    if (!g_host || !g_connState || (!on && !before)) return;
+    if (on && !before) s.replace(0, sizeof kOn - 1, "Your friend joined.");
+    std::replace(s.begin(), s.end(), '\n', ' ');
+    Notice(s.c_str(), false, 8000);
+}
+
+// coop_open 1: the main menu opens the page with itself. The menu within a mission is the same one, so not for long.
+static DWORD g_openAt;
+static void OpenPage() {
+    g_openAt = GetTickCount() | 1;
+    SetDvar("coop_open", "1");
+}
+
+static void OpenedPage() {
+    static DWORD menu;
+    if (!g_openAt) return;
+    if (g_connState && (int)(GetTickCount() - g_openAt) < 30000)
+        menu = 0;
+    else if (!menu)
+        menu = GetTickCount() | 1;
+    else if ((int)(GetTickCount() - menu) > 3000) {
+        menu = g_openAt = 0;
+        SetDvar("coop_open", "0");
+    }
+}
+
 // The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status, coop_invite and the settings.
 static void CoopMenu() {
     static bool made;
     static char status[256], invite[256], role[8];
+    static std::string go; // "host" or "join", once the mission that runs has ended
     char s[256], i[256];
     if (!made) {
         made = true;
         char to[128];
         CoopIniString("coop", "join", "", to, sizeof to);
-        SetDvar("coop_do", "");
         SetDvar("coop_join", to);
-        SetDvar("coop_status", "");
-        SetDvar("coop_invite", "");
-        SetDvar("coop_notice", "");
+        for (const char* n : {"coop_do", "coop_status", "coop_status2", "coop_invite", "coop_notice", "coop_ask"})
+            SetDvar(n, "");
+        SetDvar("coop_open", "0");
+        SetDvar("coop_goes", "0");
         SetDvar("coop_version", (std::string("Co-op " MOD_VERSION "   Game ") + DvarText("shortversion")).c_str());
         LoadSettings();
         return;
     }
     std::string what = DvarText("coop_do");
+    if (!what.empty()) SetDvar("coop_do", "");
+    if (what == "no") g_ask = what = "";
+    bool sure = what == "yes" && !g_ask.empty();
+    if (sure) {
+        what = g_ask;
+        g_ask = "";
+    }
     bool change = what == "online" || what == "revive" || what == "key" || what == "savekey" || what == "loadkey" ||
                   what == "borderless" || what == "report" || what == "update";
-    if (change || what == "bug" || what == "copy" || what == "paste") SetDvar("coop_do", "");
-    if (what == "bug") ReportBug();
-    static DWORD copied;
+    if (what == "bug") {
+        g_noteAt = 0;
+        ReportBug();
+    }
     if (what == "copy") {
-        copied = GetTickCount() | 1;
-        SetDvar("coop_notice", !*invite              ? "There is no invite code yet."
-                               : ToClipboard(invite) ? "The invite code is copied. Paste it to your friend."
-                                                     : "The invite code could not be copied.");
+        Note(!*invite              ? "There is no invite code yet."
+             : ToClipboard(invite) ? "The invite code is copied. Paste it to your friend."
+                                   : "The invite code could not be copied.");
     } else if (what == "paste") {
         std::string code = FromClipboard();
         if (!code.empty()) SetDvar("coop_join", code.c_str());
-        copied = GetTickCount() | 1;
-        SetDvar("coop_notice", code.empty() ? "There is no invite code on the clipboard." : "");
-    } else if (copied && GetTickCount() - copied > 5000) {
-        copied = 0;
+        Note(code.empty() ? "There is no invite code on the clipboard." : "");
+    } else if (what == "look") {
+        Note("Looking for a newer version...");
+        UpdateLook();
+    } else if (what == "stop" && !sure) {
+        Ask("stop", g_connState ? "This ends the mission and restarts the game. Continue?"
+                                : "The game restarts to stop co-op. Continue?");
+    } else if ((what == "stop" || what == "install") && !StartAnew(what == "install")) {
+        Note("The game did not restart. Close it and start it again.");
+    }
+    if (g_noteAt && (int)(GetTickCount() - g_noteAt) > 5000) {
+        g_noteAt = 0;
         SetDvar("coop_notice", "");
+    }
+    std::string version;
+    if (int found = UpdateLooked(version)) {
+        Note(found == 1 ? "You have the newest version." : found < 0 ? "The check did not work. Try again later." : "");
+        if (found == 2)
+            Ask("install", "Version " + version + " is out. " +
+                               (g_connState ? "Installing it ends the mission. Continue?" : "Restart the game to install it?"));
     }
     static bool window = g_windowed;
     if (window != g_windowed) {
@@ -324,46 +410,60 @@ static void CoopMenu() {
         ShowSettings();
     }
     Change(change ? what : "");
-    const char* r = g_host ? "host" : !g_guest ? "none" : NetUp() ? "guest" : "join";
-    if (strcmp(r, role)) {
-        snprintf(role, sizeof role, "%s", r);
-        SetDvar("coop_role", r);
+    if ((what == "host" || what == "join") && !g_host && !g_guest) {
+        if (g_connState && !sure)
+            Ask(what.c_str(), "This ends the mission you are playing. Continue?");
+        else {
+            go = what;
+            if (g_connState) OpenPage();
+        }
     }
-    if (g_host || g_guest) {
-        NetStatus(s, i, sizeof s);
-        if (strcmp(s, status)) {
-            strcpy(status, s);
-            SetDvar("coop_status", s);
-        }
-        if (strcmp(i, invite)) {
-            strcpy(invite, i);
-            SetDvar("coop_invite", i);
-        }
-        if (what == "join") {
-            SetDvar("coop_do", "");
-            if (g_guest && !NetUp()) NetJoin(JoinText().c_str());
-        }
-        return;
-    }
-    if (what != "host" && what != "join") return;
     static DWORD left;
     // a mission that already runs has no room for a second player
-    if (g_connState) {
+    if (!go.empty() && g_connState) {
         if (!left || GetTickCount() - left > 5000) {
             left = GetTickCount();
             Cmd("disconnect");
         }
-        return;
+    } else if (!go.empty()) {
+        Start(go == "host", go == "join" ? JoinText().c_str() : "", true);
+        go = "";
+        what = "";
     }
-    SetDvar("coop_do", "");
-    Start(what == "host", what == "join" ? JoinText().c_str() : "", true);
+    const char* r = !g_ask.empty() ? "ask"
+                    : g_host       ? NetOnline() ? "host" : "hostlan"
+                    : !g_guest     ? "none"
+                    : NetUp()      ? "guest"
+                                   : "join";
+    if (strcmp(r, role)) {
+        snprintf(role, sizeof role, "%s", r);
+        SetDvar("coop_role", r);
+    }
+    static bool goes;
+    if (goes != (NetUp() && g_connState)) {
+        goes = !goes;
+        SetDvar("coop_goes", goes ? "1" : "0");
+    }
+    OpenedPage();
+    if (!g_host && !g_guest) return;
+    NetStatus(s, i, sizeof s);
+    if (strcmp(s, status)) {
+        TellHost(status, s);
+        strcpy(status, s);
+        ShowStatus(s);
+    }
+    if (strcmp(i, invite)) {
+        strcpy(invite, i);
+        SetDvar("coop_invite", i);
+    }
+    if (what == "join" && g_guest && !NetUp()) NetJoin(JoinText().c_str());
 }
 
 // Each frame: a link that came or went.
 static void Links() {
     static bool was;
     bool up = NetUp(), link = NetTake();
-    if (was && !up && g_host) Alone();
+    if (was && !up) g_host ? Alone() : OpenPage(); // the guest's page says why
     if (link) {
         up = true;
         g_host ? HostLink() : GuestLink();

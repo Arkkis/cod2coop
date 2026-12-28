@@ -24,6 +24,9 @@ void ReportFatal(const char* text);
 // ---- update.cpp: a newer release of the mod, offered at the start
 void UpdateWaitForOld();
 void UpdateCheck();
+void UpdateLook();                       // for a newer version, asked for on the Co-op page
+int UpdateLooked(std::string& version);  // once: 1 none, 2 this one, -1 no answer; 0: not yet
+bool StartAnew(bool update);             // the game, without co-op; update: it offers the newer version
 
 // ---- engine.cpp
 typedef int(__cdecl* FileIO)(void*, int, int);

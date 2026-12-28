@@ -20,24 +20,26 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
 ## Play
 1. Host: main menu, **Co-op**, **Host**. Give the invite code to your friend (**Copy** puts it on the clipboard; it is also in `coop-invite.txt` beside the game).
 2. Friend: **Co-op**, type or paste the code, **Join**. An address works too (UDP port 27015).
-   On the same network or VPN no code is needed: the host turns **Invite code when you host** off, the friend leaves the code empty and presses **Join**.
+   On the same network or VPN no code is needed: the host sets **When you host, play over** to **same network**, the friend leaves the code empty and presses **Join**.
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
-   At the start the host's mission waits up to 20 seconds for the friend's game to load.
+   At the start the host's mission waits up to 20 seconds for the friend's game to load, and shows a countdown.
+   In the first mission both players see their co-op keys for a few seconds.
 
 - A downed player gets up when the other holds USE beside them for three seconds; a short break does not start it over. Both screens show the time left for that: 60 seconds, which the host can change on the **Co-op** page.
   After that the downed player dies, the mission fails and the last checkpoint loads, as it does when both are down. Whoever is shut in, as in a blown up bunker, is brought out beside the other.
-- The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
+- The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, until the bar is full, it brings the friend to the host.
 - The compass shows the other player as a light blue arrow, red while they are down.
-- The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** loads the last save.
+- The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** held for a second loads the last save.
 - A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
-- If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back.
+- If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. If the host quits, the **Co-op** page opens on the friend's screen and says so.
   Each start of the host's game makes a new invite code and the old one stops working: after a restart, give the friend the new one, to enter on the **Co-op** page.
 - Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.
-- Only the host can restart the mission or load a save; the friend's game says so.
-- Use the same version of the mod on both PCs. The Co-op page shows both versions if they differ; some versions cannot play together at all, and it says that too.
+- Only the host can restart the mission, save or load; the friend's game says so.
+- The game goes on while the Escape menu is open, for both players.
+- Use the same version of the mod on both PCs. If they differ, the Co-op page says who has the older one and what to do. **Check for update** there looks for a newer version at any time.
 - **Report bug** on the Co-op page (Escape opens the menu during a mission) shows your log in a window of its own, where you can write what went wrong. **Send** sends it.
   The other player is then told: if they press **Report bug** within five minutes, their log goes with yours.
-- To play alone again, restart the game.
+- To play alone again, press **Stop co-op** on the Co-op page. The game restarts, after asking.
 
 Every setting is on the Co-op page, which keeps them in `d3d9.ini` beside the game. A key can be a letter, a digit or F1 to F12.
 
@@ -61,8 +63,8 @@ Everything named here is beside the game (Steam: right-click the game, **Manage*
 - **No Co-op in the main menu**: `d3d9.dll` is missing. Some antivirus programs remove it: put it back with the installer and allow the file. The mod is made for
   `CoD2SP_s.exe` of version 1.3, not for the multiplayer game. Steam's works, and so does a disc version whose program holds the same code; the installer checks it. For a game outside Steam give its folder: `install.bat -Game "C:\path\to\Call of Duty 2"`, `bash install.sh "/path/to/Call of Duty 2"`.
 - **The friend cannot connect**: allow the game in both firewalls (private and public networks). If it still fails, forward UDP port 27015 to the host's PC in the router (only with the invite code on), or use a VPN such as Tailscale or ZeroTier.
-- **No host found without a code**: the host's invite code must be off, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
-- **The page says that the versions differ**: the one with the older version restarts the game and presses **Install**, or both install the same `cod2coop.zip`.
+- **No host found without a code**: the host must have **When you host, play over** on **same network**, and both must be on the same network. If a VPN does not pass the search on, type the host's address there as the code.
+- **The page says that the versions differ**: the one with the older version restarts the game and presses **Check for update** on the Co-op page, or both install the same `cod2coop.zip`.
 - **The game crashed or froze**: a window asks whether to send a report, once the game has ended. `coop-crash-report.txt` keeps a copy; `coop-crash.txt` or `coop-freeze.txt` says where it happened.
   If you send logs by hand (`coop.log`, `coop-net.log`, `coop.prev.log` from the game before), names and addresses are still in them.
 

@@ -84,6 +84,7 @@ static void __cdecl AimSet(int i, const char* s) {
 // Guest: the host's pair came with the mission's config strings, ours goes in its place.
 static void __cdecl AimDraw() {
     DrawTags();
+    DrawBig();
     if (g_aim[0].empty()) return;
     char num[4];
     const char* v[2] = {num, 0};
