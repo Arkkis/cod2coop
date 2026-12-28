@@ -89,6 +89,12 @@ static void __cdecl hSpawnMap(const char* name, int cheats) {
     Log("%s again without loading, %lu ms", name, GetTickCount() - t0);
 }
 
+// The level's server starts, before its scripts load any weapon.
+static void hFirstGuns() {
+    ((void (*)())0x531fb0)();
+    if (g_loading) LoadGuns(true);
+}
+
 static void Quick() {
     g_quick = 2;
     ((void (*)())0x408600)();
@@ -399,6 +405,7 @@ void GuestFrame() {
     Begin();
     Notices();
     if (g_connState == 4 && g_demoPlaying && !g_quick && G(u32, 0xf5bd28)) {
+        if (!g_again) LoadGuns(false);
         LateTexts();
         GuestSong();
     }
@@ -495,6 +502,8 @@ void HookPlayback() {
     static u32 zero = 0;
     HookCall(0x40872c, (void*)hSpawnMap);
     HookCall(0x408414, (void*)hDemoOver);
+    HookCall(0x4d9994, (void*)hFirstGuns);
+    Poke(0x4aaedf, "\xe9\x9b\x00\x00\x00", 5); // an item without a model is not drawn, instead of ending the game
     Imm(0x407da8, 0x4079a0 - 0x407dac, (u32)hTrees - 0x407dac);
     Imm(0x40c252, 0x617dbc, (u32)&zero); // in a demo any key would open the menu
     // restart, load, next mission: only the host does these

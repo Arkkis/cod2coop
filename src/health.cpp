@@ -186,8 +186,8 @@ static void HelpUp(int dt) {
             Say(n ? "Player 2 is back up." : "Player 1 is back up.");
         } else if (!helps && !ride && g_bleedout && (g_lain[n] += dt) >= g_bleedout) {
             Up(n, g_maxHealth[n] / 2);
-            if (n) Bring();
-            Say(n ? "Player 2 is back beside player 1." : "Player 1 is back up.");
+            bool beside = n && Bring();
+            Say(beside ? "Player 2 is back beside player 1." : n ? "Player 2 is back up." : "Player 1 is back up.");
         }
     }
 }

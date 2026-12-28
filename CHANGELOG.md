@@ -4,6 +4,9 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The guest's game no longer stops with "No XModel loaded for item index" when a weapon lies on the ground that only the host's game had loaded, such as one from a save or from the mission before.
+- Holding the co-op key in a pipe or another narrow place puts the guest on the way the host came, crouched if need be. Before, they got stuck inside the host.
+
 ## 0.1.4
 
 - The friend can enter another invite code without restarting the game: after a wrong code, a failed join or a lost connection the Co-op page shows the box for the code again.

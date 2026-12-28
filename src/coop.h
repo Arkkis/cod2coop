@@ -139,4 +139,5 @@ void NewTexts();  // guest: a header has come
 void LogState(int time, u32 ps);
 void LogTables(); // host
 void LateTexts(); // guest: the level is ready
+void LoadGuns(bool level); // guest: the host's weapons. level: it starts to load
 void HookSettings();

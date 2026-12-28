@@ -4,6 +4,7 @@
 #include "coop.h"
 #include <windows.h>
 #include <algorithm>
+#include <vector>
 
 void CopyModel(u32 to, u32 from) {
     Model(to) = Model(from);
@@ -24,8 +25,8 @@ struct Tr {
     bool in() const { return rest[0x1e] || rest[0x1f]; }
 };
 
-static void Trace(Tr& r, const float* from, const float* to) {
-    static float lo[3] = {-15, -15, 0}, hi[3] = {15, 15, 60};
+static void Trace(Tr& r, const float* from, const float* to, float tall = 60) {
+    float lo[3] = {-15, -15, 0}, hi[3] = {15, 15, tall};
     memset(&r, 0, sizeof r);
     int was = Contents(E1);
     Contents(E1) = 0; // the guest is not in the way
@@ -78,6 +79,40 @@ static bool Spot(bool riding, float* out) {
     return score > -1e9f;
 }
 
+// Where the host has walked, newest last. In a pipe or a crawlway nobody can stand beside them, but they fitted there.
+struct Step {
+    float at[3];
+    u32 low; // 1: prone, 2: crouched
+};
+static std::vector<Step> g_trail;
+
+static void Trail(const float* h, u32 flags) {
+    if (PsGround(Ps(E0)) == (int)NOBODY || (flags & 0x20)) return;
+    if (!g_trail.empty()) {
+        float* l = g_trail.back().at;
+        if (hypotf(h[0] - l[0], h[1] - l[1]) + fabsf(h[2] - l[2]) < 16) return;
+    }
+    if (g_trail.size() >= 64) g_trail.erase(g_trail.begin());
+    g_trail.push_back({{h[0], h[1], h[2]}, flags & 3});
+}
+
+// The nearest place on the host's way that is free, in the stance they had there.
+static bool TrailSpot(float* out, u32* low) {
+    float* h = PsOrigin(Ps(E0));
+    for (size_t i = g_trail.size(); i--;) {
+        Step& s = g_trail[i];
+        if (hypotf(s.at[0] - h[0], s.at[1] - h[1]) < 45 || NearestActor(s.at) < 32) continue;
+        float o[3] = {s.at[0], s.at[1], s.at[2] + 1};
+        Tr t;
+        Trace(t, o, o, s.low & 1 ? 28 : s.low ? 48 : 60);
+        if (t.in()) continue;
+        memcpy(out, o, 12);
+        *low = s.low;
+        return true;
+    }
+    return false;
+}
+
 void Face(u32 ps, const float* angles) {
     for (int i = 0; i < 3; i++) PsTurn(ps)[i] = ((int)(angles[i] * 65536 / 360) - PsMouse(ps)[i]) & 0xffff;
 }
@@ -88,14 +123,23 @@ void Look() {
 
 bool g_place; // the guest still needs a place on foot
 
-static void Place() {
+// wait: with no room anywhere the guest stays on the host's place until there is some; else they stay where they are.
+static bool Place(bool wait = true) {
     float o[3];
-    g_place = !Spot(false, o);
-    if (g_place) memcpy(o, PsOrigin(Ps(E0)), 12);
+    u32 low = 0;
+    bool way = false, found = Spot(false, o) || (way = TrailSpot(o, &low));
+    if (!found) {
+        if (!wait) return false;
+        memcpy(o, PsOrigin(Ps(E0)), 12);
+    }
+    g_place = !found;
+    if (low) PsFlags(Ps(E1)) = (PsFlags(Ps(E1)) & ~3u) | low; // the game lets them stand up once there is room
     SetOrigin(E1, o);
     static int n;
-    if (!g_place || n++ % 100 == 0)
-        Log("guest %s at %.0f %.0f %.0f", g_place ? "waits for free ground" : "placed", o[0], o[1], o[2]);
+    if (found || n++ % 100 == 0)
+        Log("guest %s at %.0f %.0f %.0f, stance %u", !found ? "waits for free ground" : way ? "placed on the host's way" : "placed",
+            o[0], o[1], o[2], low);
+    return found;
 }
 
 static int LinkTo(u32 ent, u32 parent, u32 tag) {
@@ -310,8 +354,8 @@ bool Bring() {
     // off a machine gun
     u32 p = Ps(E1), gun = PsGunEnt(p);
     if ((PsSeat(p) & 0x300) && gun < NOBODY && Rides(Ent(gun)) == Number(E1)) CallDI(0x51b3d0, Ent(gun));
+    if (!Place(false)) return false;
     memset(PsVelocity(p), 0, 12);
-    Place();
     Look();
     return true;
 }
@@ -324,6 +368,10 @@ void Follow() {
     float* h = PsOrigin(p0);
     bool jump = hypotf(h[0] - last[0], h[1] - last[1]) + fabsf(h[2] - last[2]) > 250;
     memcpy(last, h, 12);
+    if (jump || l0)
+        g_trail.clear();
+    else
+        Trail(h, PsFlags(p0));
     if (l0) {
         static u32 failed;
         if ((!l1 || LinkParent(l1) != LinkParent(l0) || LinkTag(l1) != LinkTag(l0)) && failed != LinkParent(l0)) {

@@ -119,6 +119,8 @@ static void Regroup() {
         Say("Help the one who is down first.");
     else if (Bring())
         Say("Player 2 is back beside player 1.");
+    else if (!Link(E0) && !Link(E1))
+        Say("There is no room for player 2 here.");
 }
 
 // The key of a player at a time: a tap marks, holding brings player 2.

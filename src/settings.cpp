@@ -116,11 +116,51 @@ static bool Own(int i) {
     return i == 3 || i == 5 || i == 11 || i == 12;
 }
 
+// Weapons and the items on the ground go by number, in the order in which a game loaded them. A host who comes from a
+// save or brings guns from the mission before has others than the guest's level alone would load, so the guest loads the
+// host's first, in the host's order. The list goes out ahead of the stream's header, later weapons as they come.
+static std::vector<std::string> g_guns; // the host's, from number 1 on: what the guest was told, or has heard
+static size_t g_gunsIn;                 // guest: how many of them this level has
+static bool g_gunsNext;                 // guest: the list is for the mission that comes next
+
+static void SendGuns(bool all) {
+    if (all) {
+        g_guns.clear();
+        SendValue("guns", "");
+    }
+    for (int n = G(int, 0x1cbad9c); (int)g_guns.size() < n;) {
+        u32 d = WeaponDef((int)g_guns.size() + 1);
+        g_guns.push_back(d ? G(const char*, d) : "");
+        SendValue("gun", g_guns.back());
+    }
+}
+
+void LoadGuns(bool level) {
+    if (level)
+        g_gunsIn = 0;
+    else if (g_gunsNext)
+        return;
+    while (g_gunsIn < g_guns.size()) {
+        const char* name = g_guns[g_gunsIn].c_str();
+        int want = (int)++g_gunsIn, had = G(int, 0x1cbad9c);
+        // while a level starts its server also gets to know the weapon
+        int is = ((int(__cdecl*)(const char*, u32))0x4dc5f0)(name, level ? 0x522ba0 : 0);
+        if (is != want) Log("weapon %d of the host, %s, is %d here", want, name, is);
+        if (level || G(int, 0x1cbad9c) == had) continue;
+        Log("the host's mission has a new weapon %d, %s", want, name);
+        // the game may have looked for its model already
+        if (is > 0 && !G(u32, 0x1040c84 + is * 36)) G(u32, 0x1040c80 + is * 36) = 0;
+    }
+    if (level) Log("%u weapons as on the host", (u32)g_gunsIn);
+}
+
 void KeepTexts() {
+    SendGuns(true);
     for (int i = 0; i < TEXTS; i++) g_text[i] = Str(ConfigStr(i));
 }
 
 static void SendTexts() {
+    SendGuns(false);
     for (int i = 0; i < TEXTS; i++) {
         const char* s = Str(ConfigStr(i));
         if (Own(i) || g_text[i] == s) continue;
@@ -161,6 +201,7 @@ void LogTables() {
 void NewTexts() {
     g_late.clear();
     g_starting = true;
+    g_gunsNext = false;
 }
 
 void LateTexts() {
@@ -193,6 +234,16 @@ void TakeValue(const Bytes& b) {
     if (l >= b.size() || TakeTag(n, n + l) || TakeSound(n, n + l)) return;
     if (!strcmp(n, "aim0") || !strcmp(n, "aim1")) {
         g_aim[n[3] - '0'] = n + l;
+        return;
+    }
+    if (!strcmp(n, "guns")) {
+        g_guns.clear();
+        g_gunsIn = 0;
+        g_gunsNext = true;
+        return;
+    }
+    if (!strcmp(n, "gun")) {
+        if (g_guns.size() < 127) g_guns.push_back(n + l);
         return;
     }
     if (int i; sscanf(n, "text%d", &i) == 1) {
