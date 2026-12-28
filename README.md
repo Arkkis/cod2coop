@@ -24,8 +24,8 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
 3. Host: start or resume a mission. It opens on the other game by itself, also when the friend joins in the middle.
    At the start the host's mission waits up to 20 seconds for the friend's game to load.
 
-- A downed player gets up when the other holds USE beside them for three seconds; a short break does not start it over. Left alone, they are back after 45 seconds (the host can change this): player 2 beside player 1,
-  player 1 where they lie. When both are down, the last checkpoint loads.
+- A downed player gets up when the other holds USE beside them for three seconds; a short break does not start it over. Both screens show the time left for that: 60 seconds, which the host can change on the **Co-op** page.
+  After that the downed player dies, the mission fails and the last checkpoint loads, as it does when both are down. Whoever is shut in, as in a blown up bunker, is brought out beside the other.
 - The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, it brings player 2 to player 1.
 - The compass shows the other player as a light blue arrow, red while they are down.
 - The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** loads the last save.

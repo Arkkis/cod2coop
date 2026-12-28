@@ -4,6 +4,8 @@
 #include "coop.h"
 #include <windows.h>
 #include <algorithm>
+#include <set>
+#include <tuple>
 #include <vector>
 
 void CopyModel(u32 to, u32 from) {
@@ -23,6 +25,8 @@ struct Tr {
     u8 rest[0x7c];
 
     bool in() const { return rest[0x1e] || rest[0x1f]; }
+    float up() const { return *(float*)(rest + 8); } // how level the ground it hit is
+    bool ladder() const { return rest[12] & 8; }
 };
 
 static void Trace(Tr& r, const float* from, const float* to, float tall = 60) {
@@ -47,12 +51,13 @@ static float NearestActor(const float* o) {
     return best;
 }
 
-// A place beside the host. Riding: the best there is; on foot: only free ground the host could walk to.
-static bool Spot(bool riding, float* out) {
+// A place beside the host, or beside another player. Riding: the best there is; on foot: only free ground they could walk
+// to.
+static bool Spot(bool riding, float* out, u32 by = E0) {
     // close enough together that one of them runs along a pipe
     static const float turn[16] = {0,  22.5,  -22.5, 45,    -45, 67.5,  -67.5,  90,
                                    -90, 112.5, -112.5, 135, -135, 157.5, -157.5, 180};
-    u32 p0 = Ps(E0);
+    u32 p0 = Ps(by);
     float* h = PsOrigin(p0);
     float score = -1e9f;
     for (float r = 45; r < (riding ? 50 : 140); r += 40) {
@@ -209,6 +214,33 @@ static void UseVehicle(u32 v, u32 player) {
     ((void(__cdecl*)(u32, u32, u32))0x512f00)(v, player, player);
 }
 
+// The cannon this player is on. It holds them as a ride does, but only them.
+u32 Cannon(u32 player) {
+    u32 v = Rides(player);
+    if (v >= NOBODY) return 0;
+    v = Ent(v);
+    return Vehicle(v) && Rides(v) == Number(player) && G(short, VehicleInfo(v) + 0x40) == 4 ? v : 0;
+}
+
+void LeaveCannon(u32 player) {
+    u32 v = Cannon(player);
+    if (!v) return;
+    // as when they press the key: the mission's script waits for this to clear up after them
+    __asm__ volatile("pushl %0\n xorl %%eax,%%eax\n movl $0x467450,%%ecx\n call *%%ecx\n movl $0x46f000,%%ecx\n"
+                     "call *%%ecx\n pushl %2\n pushl $0\n pushl %1\n movl $1,%%eax\n movl $0x46d0f0,%%ecx\n"
+                     "call *%%ecx\n addl $16,%%esp"
+                     :
+                     : "b"((u32)EntNo(player)), "S"((u32)EntNo(v)), "D"((u32)G(u16, 0x1c7f0e4))
+                     : "eax", "ecx", "edx", "memory", "cc");
+    UseVehicle(v, player);
+    Log("player %d is off cannon %d", Number(player) + 1, EntNo(v));
+}
+
+// Whether the mission has put this player on a truck, a boat or the like.
+bool Riding(u32 player) {
+    return Link(player) && !Cannon(player);
+}
+
 static void LeaveTank() {
     if (!g_tank) return;
     if (Rides(E1) != NOBODY) UseVehicle(g_tank, E1);
@@ -335,7 +367,7 @@ __asm__(".globl _hGun\n"
 // The game puts an attached player exactly on the point.
 static void __cdecl hRide(u32 ent) {
     ((void(__cdecl*)(u32))0x4d6ec0)(ent);
-    if (ent != E1 || g_tank) return;
+    if (ent != E1 || g_tank || Cannon(E1)) return;
     float m[12];
     RideAxis(ent, m);
     for (int i = 0; i < 3; i++) {
@@ -345,34 +377,142 @@ static void __cdecl hRide(u32 ent) {
     }
 }
 
-bool Bring() {
+// ---- a player who is down where the other one cannot get in, as when a bunker is blown up and rubble closes it
+
+// All ground from where one can walk to player n, some of it each server frame. True once that has come to an
+// end and the other player is not there.
+bool ShutIn(int n) {
+    struct Cell {
+        int x, y;
+        float z;
+        bool flat;
+    };
+    static const int GRID = 16, MOST = 3000, EACH = 30; // a door is wider than the player by more than GRID
+    static std::vector<Cell> cells;
+    static std::set<std::tuple<int, int, int>> seen;
+    static size_t next;
+    static float from[3];
+    static int who, last, rest;
+    int now = g_time;
+    bool fresh = who != n || now < last || now - last > 500;
+    who = n;
+    last = now;
+    if (fresh) rest = 0;
+    if (!fresh && now < rest) return false;
+    if (fresh || cells.empty()) {
+        cells.clear();
+        seen.clear();
+        next = 0;
+        memcpy(from, PsOrigin(Ps(Ent(n))), 12);
+        float up[3] = {from[0], from[1], from[2] + 18}, dn[3] = {from[0], from[1], from[2] - 2000};
+        Tr t;
+        Trace(t, up, dn, 12);
+        if (!t.in() && t.frac < 1) from[2] = up[2] - 2018 * t.frac + 0.25f; // may have been hit in a jump
+        cells.push_back({0, 0, from[2], true});
+        seen.insert({0, 0, 0});
+    }
+    bool open = false;
+    for (int k = 0; k < EACH && next < cells.size() && !open; k++) {
+        Cell c = cells[next++];
+        float x = from[0] + c.x * GRID, y = from[1] + c.y * GRID;
+        for (int i = 0; i < 4 && !open; i++) {
+            Cell to = {c.x + (i == 0) - (i == 1), c.y + (i == 2) - (i == 3), 0, true};
+            // Crawling over a step, jumping, or dropping down from higher ground. Rubble can be a shell that only stops
+            // those who come from outside, so this looks from there to here.
+            for (float up : {18.f, 40.f, 120.f}) {
+                float a[3] = {x, y, c.z + up}, b[3] = {from[0] + to.x * GRID, from[1] + to.y * GRID, a[2]};
+                float dn[3] = {b[0], b[1], b[2] - 2000}, tall = up > 18 ? 48 : 12;
+                Tr t;
+                Trace(t, b, dn, tall);
+                if (t.in()) continue;
+                bool ground = t.frac < 1;
+                to.z = b[2] - 2000 * t.frac + 0.25f;
+                to.flat = t.up() >= 0.7f;
+                Trace(t, b, a, tall);
+                if (t.frac < 1 && t.ladder()) open = true;
+                if (t.in() || t.frac < 1) continue;
+                if (!ground) open = true;
+                if (open) break;
+                // too high or too steep to climb, or for a hand from below
+                if (to.z < c.z - (c.x || c.y ? 60 : 100) || (to.z < c.z - 1 && !c.flat)) continue;
+                if (seen.insert({to.x, to.y, (int)lroundf((to.z - from[2]) / 32)}).second) cells.push_back(to);
+                break;
+            }
+        }
+    }
+    if (cells.size() > MOST) open = true;
+    if (!open && next < cells.size()) return false;
+    float* o = PsOrigin(Ps(Ent(!n)));
+    for (size_t i = 0; i < cells.size() && !open; i++) {
+        float a[3] = {o[0], o[1], o[2] + 40};
+        float b[3] = {from[0] + cells[i].x * GRID, from[1] + cells[i].y * GRID, cells[i].z + 40};
+        if (hypotf(a[0] - b[0], a[1] - b[1]) >= 100 || fabsf(a[2] - b[2]) >= 80) continue;
+        Tr t;
+        Trace(t, a, b, 12);
+        open = t.frac == 1;
+    }
+    if (!open) Log("player %d is shut in at %.0f %.0f %.0f, %u places", n + 1, from[0], from[1], from[2], cells.size());
+    cells.clear();
+    rest = now + 1000;
+    return !open;
+}
+
+static float g_hostAt[3]; // in the last frame
+
+bool Bring(int n) {
     if (u32 t = g_tank ? HostTank() : 0) {
         float o[3];
         if (!TankSpot(t, o)) return false;
         LeaveTank();
         return GiveTank(t);
     }
-    if (Link(E0) || Link(E1)) return false;
+    if (Riding(E0) || Riding(E1)) return false;
+    LeaveCannon(Ent(n));
     // off a machine gun
-    u32 p = Ps(E1), gun = PsGunEnt(p);
-    if ((PsSeat(p) & 0x300) && gun < NOBODY && Rides(Ent(gun)) == Number(E1)) CallDI(0x51b3d0, Ent(gun));
-    if (!Place(false)) return false;
+    u32 e = Ent(n), p = Ps(e), gun = PsGunEnt(p);
+    float o[3];
+    if (!n && !Spot(false, o, E1)) return false;
+    if ((PsSeat(p) & 0x300) && gun < NOBODY && Rides(Ent(gun)) == Number(e)) CallDI(0x51b3d0, Ent(gun));
+    if (n) {
+        if (!Place(false)) return false;
+        Look();
+    } else {
+        SetOrigin(E0, o);
+        memcpy(g_hostAt, o, 12); // the guest need not follow
+        g_trail.clear();
+        Log("host placed beside the guest at %.0f %.0f %.0f", o[0], o[1], o[2]);
+    }
     memset(PsVelocity(p), 0, 12);
-    Look();
     return true;
 }
 
 // Each server frame.
 void Follow() {
     if (Tank()) return;
-    u32 p0 = Ps(E0), p1 = Ps(E1), l0 = Link(E0), l1 = Link(E1);
-    static float last[3];
-    float* h = PsOrigin(p0);
+    u32 p0 = Ps(E0), p1 = Ps(E1), l0 = Riding(E0) ? Link(E0) : 0;
+    float *last = g_hostAt, *h = PsOrigin(p0);
     bool jump = hypotf(h[0] - last[0], h[1] - last[1]) + fabsf(h[2] - last[2]) > 250;
     memcpy(last, h, 12);
+    static u32 on[2];
+    for (int n = 0; n < 2; n++) {
+        u32 c = Cannon(Ent(n));
+        if (c && c != on[n]) Log("player %d is on cannon %d", n + 1, EntNo(c));
+        on[n] = c;
+    }
+    if (on[1]) {
+        if (!l0 && !jump) return;
+        LeaveCannon(E1); // the mission takes the host elsewhere
+    }
+    u32 l1 = Link(E1);
+    if (!l0 && !l1 && (PsSeat(p1) & 0x60000)) {
+        // copied from a host on a cannon on joining, or kept with a save
+        PsSeat(p1) &= ~0x60000;
+        G(u32, p1 + 0x568) = NOBODY;
+        g_place = true;
+    }
     if (jump || l0)
         g_trail.clear();
-    else
+    else if (!on[0])
         Trail(h, PsFlags(p0));
     if (l0) {
         static u32 failed;
@@ -406,6 +546,7 @@ void Follow() {
         // what puts the weapons away during a ride; the second is copied from a riding host on joining
         G(u8, p1 + 0x8698) = G(u8, p0 + 0x8698);
         PsSeat(p1) &= ~0x60000;
+        G(u32, p1 + 0x568) = NOBODY;
         Log("the host got off");
         Place();
         Look();

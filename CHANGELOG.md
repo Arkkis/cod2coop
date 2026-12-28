@@ -4,7 +4,16 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.8
+
+- The main menu shows the version of the co-op mod beside the game's, at the bottom right, so that both players can compare theirs.
+- A downed player must be helped up within 60 seconds, or they die and the mission fails. Both screens show the time left, and it stands still while they are being helped. Before, a downed player got up again after 45 seconds without help. The host can choose another time, or none, on the Co-op page.
+- A downed player lies on their side without a gun, and does not see a gun in their own hands either.
+- Cannons such as those at El Alamein work for both players. The guest stays on the cannon they use, where they used to walk around while aiming it, and no longer jumps to the host when the host gets on one. The other player sees whoever is on one standing beside it and turning its wheel.
 - The guest is no longer shut out by an invisible wall that closed behind the host. This was upstairs in the Comrade Sniper mission, and could also happen in the silo town mission and in the basement of the Moscow training mission.
+- Each player sees the texts about picked up ammo and health only for what they pick up themselves. The guest used to see the host's, and none for their own.
+- A player who is down where the other one cannot get to, such as in a bunker at El Alamein that was blown up, is brought out beside the other one after a few seconds and can be helped up there. This works for both players, in all missions.
+- After a mission is won, the guest sees the victory screen with a line saying that the host starts the next mission. Before, the guest's picture stood still or was black, with buttons that did nothing.
 
 ## 0.1.7
 

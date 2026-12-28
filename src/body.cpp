@@ -117,6 +117,8 @@ enum {
     MGSHOOT,
     PMGAIM,
     PMGSHOOT,
+    AIMER,
+    GUNNER,
     OVERRELOAD,
     OVERGRELOAD,
     OVERGCRELOAD,
@@ -167,7 +169,7 @@ static const char* const kPose[NPOSE] = {"stand_alert_1",
                                          "prone_shoot_straight",
                                          "prone_shoot_auto_straight",
                                          "reload_prone_rifle",
-                                         "wounded_crawlidle",
+                                         "crouch_death_fetal",
                                          "standunarmed_idle_loop",
                                          "unarmed_walk_russian",
                                          "unarmed_run_russian",
@@ -199,6 +201,8 @@ static const char* const kPose[NPOSE] = {"stand_alert_1",
                                          "standMG42gunner_fire_forward_level",
                                          "proneMG42gunner_aim_forward_level",
                                          "proneMG42gunner_fire_forward_level",
+                                         "flak88_antitank_aimer_turnleft",
+                                         "flakpanzer_gunner_idle",
                                          "reload_stand_rifle_upperbody",
                                          "pistol_stand_reload_upperbody",
                                          "pistol_crouch_reload_upperbody",
@@ -443,6 +447,41 @@ void Flinch(int n, const float* dir) {
     g_flinch[n] = HITFRONT + ((int)floorf(from / 90 + 0.5f) & 3);
 }
 
+// Where a bone of this entity is: three axes, then the place.
+static bool BoneAt(u32 ent, const char* name, float* m) {
+    int no = G(short, 0x74a980 + EntNo(ent) * 2), at = -1, before = 0;
+    if (!no) return false;
+    u32 obj = 0x74c200 + no * 100;
+    for (int i = 0; i < G(u8, obj + 0x18) && at < 0; i++) {
+        u32 parts = G(u32, G(u32, obj + 0x1c + i * 4));
+        int n = G(short, parts);
+        for (int j = 0; j < n && at < 0; j++)
+            if (!_stricmp(Str(G(u16, G(u32, G(u32, parts + 4)) + j * 2)), name)) at = before + j;
+        before += n;
+    }
+    if (at < 0) return false;
+    __asm__ volatile("pushl %1\n pushl %2\n movl $0x4d74b0,%%ecx\n call *%%ecx\n addl $8,%%esp"
+                     : "+a"(at)
+                     : "S"(m), "D"(ent)
+                     : "ecx", "edx", "memory", "cc");
+    return true;
+}
+
+// Where the game's own crew sits at this cannon, and how: the pose, or -1.
+static int CannonSeat(u32 cannon, float* at, float& yaw) {
+    float m[12];
+    if (BoneAt(cannon, "driver_flak", m)) { // the one with four barrels
+        memcpy(at, m + 9, 12);
+        yaw = atan2f(m[1], m[0]) * 57.29578f;
+        return GUNNER;
+    }
+    if (!BoneAt(cannon, "tag_turret", m)) return -1;
+    static const float seat[3] = {-3.96f, -47.26f, -30.3f}; // where that animation starts, and turned by 90
+    for (int j = 0; j < 3; j++) at[j] = m[9 + j] + m[j] * seat[0] + m[3 + j] * seat[1] + m[6 + j] * seat[2];
+    yaw = atan2f(m[1], m[0]) * 57.29578f + 90;
+    return AIMER;
+}
+
 // Each server frame.
 void Animate() {
 
@@ -493,13 +532,19 @@ void Animate() {
         u32 def = w ? WeaponDef(w) : 0;
         bool pistol = def && G(int, def + 0x7c) == 4;
         bool gun = PsSeat(p) & 0x300, ladder = fl & 0x20;
+        float seat[3], turn;
+        int crew = Cannon(e) ? CannonSeat(Cannon(e), seat, turn) : -1;
+        if (crew >= 0 && g_pose[crew] < 0) crew = -1;
         a.air = PsGround(p) != (int)NOBODY || ladder || gun || prone || Link(e) ? 0 : a.air ? a.air : now;
         bool air = a.air && now - a.air >= 100 && g_pose[AIR] >= 0;
         int way = side ? l > 0 ? 2 : 3 : f < 0 ? 1 : 0; // forward, back, left, right, as the poses are listed
+        bool down = g_down[n] || (n && g_over);
         int q, over = -1;
         float rate = 1;
-        if (g_down[n])
+        if (down)
             q = DOWN;
+        else if (crew >= 0)
+            q = crew;
         else if (gun) {
             bool fire = PsButtons(p) & 1;
             q = prone ? fire ? PMGSHOOT : PMGAIM : fire ? MGSHOOT : MGAIM;
@@ -534,7 +579,7 @@ void Animate() {
                 : shoot                                  ? SHOOT
                 : PsAim(p) > 0.3f || now - a.shot < 3000 ? AIM
                                                          : STAND;
-        bool able = !g_down[n] && !gun && !ladder && w, free = able && !prone && !melee && !grenade;
+        bool able = !down && crew < 0 && !gun && !ladder && w, free = able && !prone && !melee && !grenade;
         if (able && prone && (melee || grenade))
             over = melee ? pistol ? OVERGPMELEE : OVERPMELEE : st < 15 ? OVERPIN : OVERTHROW;
         else if (able && reload && (prone || free)) {
@@ -563,7 +608,7 @@ void Animate() {
         }
         float to = 0;
         // a pistol
-        if (pistol) {
+        if (pistol && crew < 0) {
             int u = WithPistol(q, f < 0 && !side);
             if (g_pose[u] >= 0) {
                 q = u;
@@ -571,7 +616,7 @@ void Animate() {
                 if (q == GRUN || q == GCRUN) to = atan2f(l, f) * 57.29578f;
             }
         }
-        if (!w) {
+        if (!w && crew < 0) {
             int u = BareHanded(q, v);
             if (g_pose[u] >= 0) {
                 q = u;
@@ -581,7 +626,7 @@ void Animate() {
                 }
             }
         }
-        if (ladder && !g_down[n]) // to the rungs
+        if (ladder && !down) // to the rungs
             to = atan2f(-PsLadder(p)[1], -PsLadder(p)[0]) * 57.29578f - PsAngles(p)[1];
         g_turn[n] = remainderf(g_turn[n] + remainderf(to - g_turn[n], 360) * 0.35f, 360);
         if (g_pose[q] < 0 && q >= RUNSHOOTB && q <= RUNSHOOTR) q += RUNB - RUNSHOOTB;
@@ -602,10 +647,10 @@ void Animate() {
         float least = ladder ? 0 : 0.5f;
         rate = rate < least ? least : rate > 1.6f ? 1.6f : rate;
         // round after round
-        bool again = act && q == a.pose && TimeOf(t, g_pose[q]) > 0.97f;
+        bool again = (act || q == AIMER) && q == a.pose && TimeOf(t, g_pose[q]) > 0.97f;
         bool fresh = q != a.pose || again ||
                      (fired && (q == SHOOT || q == CSHOOT || q == PSHOOT || q == GSHOOT || q == GCSHOOT));
-        bool restart = fresh && (fired || again || melee || grenade || act || q == AIR);
+        bool restart = fresh && (fired || again || melee || grenade || act || q == AIR || q == DOWN);
         bool legs = fresh || fabsf(rate - a.rate) > 0.15f || (rate == 0) != (a.rate == 0);
         if (legs) {
             Knob(t, g_pose[q], g_body, fired ? 0.05f : 0.2f, rate, restart);
@@ -636,7 +681,7 @@ void Animate() {
         a.over = over;
         if (int hit = g_flinch[n]) {
             g_flinch[n] = 0;
-            if (g_pose[hit] >= 0 && !g_down[n]) {
+            if (g_pose[hit] >= 0 && !down) {
                 Knob(t, g_pose[hit], Parent(g_pose[hit]), 0.05f, 1, 1);
                 a.flinch = now + 150;
             }
@@ -652,11 +697,11 @@ void Animate() {
     }
 }
 
-// The body holds the weapon the player holds.
+// The body holds the weapon the player holds; whoever is down or on a cannon has none in hand.
 void Hands(int n) {
     u32 e = Ent(n), p = Ps(e);
     if (!p || !Model(e)) return;
-    int w = PsWeapon(p), want = 0, slot = -1;
+    int w = g_down[n] || (n && g_over) || Cannon(e) ? 0 : PsWeapon(p), want = 0, slot = -1;
     bool changed = false;
     if (const char* m = w ? G(const char*, WeaponDef(w) + 0x1b4) : 0)
         if (*m)
@@ -799,6 +844,11 @@ void Smooth(int k) {
     MoveKind(e) = TurnKind(e) = 1; // drawn between two snapshots like a soldier, not ahead along a guessed path
     if (a.n < 2) {
         a.m = 0;
+        float at[3], yaw;
+        if (Cannon(e) && CannonSeat(Cannon(e), at, yaw) >= 0) {
+            memcpy(BodyAt(e), at, 12);
+            BodyYaw(e) = yaw;
+        }
         return;
     }
     int now = g_time, low = a.behind[a.m++ % 40] = a.h[(a.n - 1) & 31].t - now;

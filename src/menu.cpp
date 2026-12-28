@@ -1,6 +1,8 @@
-// The Co-op page of the main menu. Nothing on disk changes: our lines go into ui/main.menu while the game reads it.
+// The Co-op page of the main menu, the mod's version beside the game's, and the guest's screen between two missions. Nothing
+// on disk changes: ui/main.menu, ui/background.menu and ui/victoryscreen.menu are changed while the game reads them.
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 #include "game.h"
 
@@ -59,7 +61,7 @@ static const char kPage[] =
     // settings
     LINE("text \"Without a code: a host on this network whose code is off.\"", 120, .2, SHOW("\"none\""))
     SETTING("online", "Invite code when you host:", 144, SHOW("\"none\""))
-    SETTING("bleedout", "Downed player is back without help after:", 162, SHOW("\"none\";\"host\""))
+    SETTING("revive", "Downed player dies without help after:", 162, SHOW("\"none\";\"host\""))
     SETTING("key", "Co-op key (tap: mark, hold: bring player 2):", 180, "")
     SETTING("savekey", "Save key:", 198, SHOW("\"none\";\"host\""))
     SETTING("loadkey", "Key to load the last save:", 216, SHOW("\"none\";\"host\""))
@@ -72,16 +74,31 @@ static const char kPage[] =
     "}\n";
 // clang-format on
 
-static int g_file, g_length; // the open ui/main.menu and its own length
+// Between two missions the guest can't choose anything: a line in place of the buttons.
+static const char kNext[] =
+    "itemDef { name coopbar style 1 rect 0 418 640 62 HORIZONTAL_ALIGN_FULLSCREEN VERTICAL_ALIGN_FULLSCREEN\n"
+    "backcolor .04 .04 .04 1 visible 1 decoration" SHOW("\"guest\"") "}\n"
+    "itemDef { name coopline text \"The host starts the next mission. It opens here by itself.\" style 0 "
+    "textfont UI_FONT_NORMAL textscale .35 textstyle ITEM_TEXTSTYLE_SHADOWED rect 0 436 640 24\n"
+    "textalign 1 textalignx 320 textaligny 18 forecolor .9 .9 .9 1 visible 1 decoration" SHOW("\"guest\"") "}\n";
+
+static int g_file, g_length; // the open menu file and its own length
+static bool g_main, g_back;  // it is ui/main.menu, ui/background.menu
 static const int EXTRA = sizeof kItem - 1 + sizeof kPage - 1, ROOM = 0x7fff; // the game reads a menu into 0x8000 bytes
+
+static bool Is(const char* name, const char* file) {
+    return !_strnicmp(name, "ui", 2) && (name[2] == '/' || name[2] == '\\') && !_stricmp(name + 3, file);
+}
 
 int __cdecl MenuOpen(const char* name, int* h, int a, int b) { // the game opens a menu file
     int n = ((int(__cdecl*)(const char*, int*, int, int))0x41cda0)(name, h, a, b);
     g_file = 0;
-    if (*h && n > 0 && n < ROOM && (!_stricmp(name, "ui/main.menu") || !_stricmp(name, "ui\\main.menu"))) {
+    g_main = Is(name, "main.menu");
+    g_back = Is(name, "background.menu");
+    if (*h && n > 0 && n < ROOM && (g_main || g_back || Is(name, "victoryscreen.menu"))) {
         g_file = *h;
         g_length = n;
-        n = n + EXTRA < ROOM ? n + EXTRA : ROOM;
+        if (!g_back) n = std::min(n + (g_main ? EXTRA : (int)sizeof kNext - 1), ROOM);
     }
     return n;
 }
@@ -91,9 +108,30 @@ bool MenuRead(char* p, int n, int h, FileIO read) {
     g_file = 0;
     std::string whole(g_length, ' '), s;
     read(&whole[0], g_length, h);
+    if (g_back) { // the line with the game's version shows ours too (coop.cpp); the two names are equally long
+        size_t at = whole.find("\"shortversion\"");
+        if (at == whole.npos)
+            Log("ui/background.menu is not the known one: no co-op version");
+        else
+            whole.replace(at, 14, "\"coop_version\"");
+        memcpy(p, whole.data(), std::min(n, g_length));
+        return true;
+    }
     // without its indents there is room for our page
     for (size_t i = 0; i < whole.size(); i++)
         if (!strchr(" \t\r", whole[i]) || (!s.empty() && s.back() != '\n' && whole[i] != '\r')) s += whole[i];
+    if (!g_main) {
+        // the end of the first menu of the file; the second one is a notice
+        size_t first = s.find("menuDef"), second = first == s.npos ? first : s.find("menuDef", first + 7),
+               end = second == s.npos ? second : s.rfind('}', second);
+        if (end == s.npos || end < first || (int)(s.size() + sizeof kNext - 1) > n)
+            Log("ui/victoryscreen.menu is not the known one: no line for the guest");
+        else
+            s.insert(end, kNext);
+        s.resize(n, ' ');
+        memcpy(p, s.data(), n);
+        return true;
+    }
     size_t quit = s.find("open quit_popmenu"), at = quit == s.npos ? quit : s.find("itemDef", quit), end = s.rfind('}');
     if (at == s.npos || end == s.npos || end < at)
         Log("ui/main.menu is not the known one: no co-op page");

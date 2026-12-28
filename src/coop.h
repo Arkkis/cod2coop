@@ -14,6 +14,7 @@ extern bool g_host, g_guest; // the role for this run of the game; neither: the 
 extern bool g_streaming; // the mission is being recorded for the guest
 extern bool g_joined;    // the guest sees the mission and plays
 extern int g_first;      // inputs left of the guest's first second
+extern bool g_between;   // the guest waits on the screen between two missions
 extern bool g_waiting;   // the mission crawls until the guest has loaded it
 extern u32 g_restarts;   // counts the streams: a new one begins with every mission, load and link
 void Alone();            // the guest is gone
@@ -36,10 +37,15 @@ void CopyModel(u32 to, u32 from);
 void Face(u32 ps, const float* angles); // turns a player whose mouse stands somewhere else
 void Look();                            // the guest looks the same way as the host
 u32 HostTank();
+u32 Cannon(u32 player);
+void LeaveCannon(u32 player);
+bool Riding(u32 player);
 void Follow(); // each server frame
 void DressAgain(); // each server frame
 extern "C" void MateEntry();
-bool Bring();  // the guest beside the host; false: they are on one ride already, or there is no room
+// the guest beside the host, or with 0 the host beside the guest; false: they are on one ride already, or there is no room
+bool Bring(int n = 1);
+bool ShutIn(int n); // each server frame while player n is down: nobody can walk to them
 void HookPlace();
 
 // ---- health.cpp: down and up again, the hurt screen, messages
@@ -55,10 +61,12 @@ void Up(int n, int health);
 // instead of the game's death
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
 void Downed(); // each server frame
+int ReviveLeft(); // seconds until the one who is down dies, or 0
 int HelpedUp(); // how far the one who is down has been helped up, in percent
 void HurtScreen(u32 huds);
-void SetBleedout(int seconds); // until a downed player gets up without help; 0: never
+void SetReviveTime(int seconds); // until a downed player dies without help; 0: never
 void HookHealth();
+void HookPickups();
 
 // ---- scripts.cpp: what the mission's scripts ask and do about "the player"
 extern "C" void __cdecl SelectHook(int w, int offhand); // tells the guest which weapon to take in hand
@@ -123,6 +131,7 @@ void Tags(); // each server frame
 void ClearTags();
 bool TakeTag(const char* name, const char* value); // from the host
 bool GuestDown(); // in the guest's game
+bool MeDown();    // the player at this computer
 void DrawTags();
 void HookTags();
 

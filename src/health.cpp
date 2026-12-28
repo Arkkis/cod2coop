@@ -9,7 +9,7 @@ bool g_down[2];
 bool g_over; // both were down: player 2 lies there until the mission starts over
 int g_upAt;
 static int g_help[2], g_lain[2]; // ms: helped, and down
-static int g_bleedout;           // ms until a downed player gets up without help; 0: never
+static int g_reviveTime;         // ms until a downed player dies without help; 0: never
 int g_maxHealth[2];
 typedef void(__cdecl* Die)(u32, u32, u32, int, int, int, float*, int);
 static Die oDie;
@@ -40,6 +40,16 @@ void Up(int n, int health) {
     Health(e) = health;
 }
 
+// The mission is lost: the game's own death of player 1 starts it over.
+static void Lose(const char* why) {
+    Up(0, 0);
+    Up(1, 1);
+    Flags(E1) |= 5;
+    g_over = true;
+    Say(why);
+    oDie(E0, E0, E0, 100000, 12, 0, 0, 0);
+}
+
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir, int loc) {
     int n = e == E0 ? 0 : 1;
     // nobody is playing them
@@ -53,15 +63,10 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
     }
     if (g_down[!n] || g_tank) {
         Log("both down");
-        g_down[0] = g_down[1] = true;
-        Up(0, 0);
-        Up(1, 1);
-        Flags(E1) |= 5;
-        g_over = true;
-        Say("Both players are down.");
-        oDie(E0, E0, E0, 100000, 12, 0, 0, 0);
+        Lose("Both players are down.");
         return;
     }
+    LeaveCannon(e);
     g_down[n] = true;
     g_help[n] = g_lain[n] = 0;
     Health(e) = 1;
@@ -159,8 +164,9 @@ static void __cdecl hDamaged(u32 e, u32 by, u32 who, float* dir, float* at, int 
 }
 
 // Whoever is down gets up when the other one has held USE beside them for three seconds; a short break costs little of
-// what was done. On a ride nobody can get to the other, so it passes by itself. Left alone for the time in g_bleedout,
-// player 2 comes back beside player 1, and player 1 gets up where they are: the mission follows them.
+// what was done. On a ride nobody can get to the other, so it passes by itself. Whoever is not up
+// after the time in g_reviveTime dies, and the mission is lost; it stands still while they are helped. Whoever lies where
+// the other one cannot get to is brought out beside them.
 static void HelpUp(int dt) {
     for (int n = 0; n < 2; n++) {
         u32 e = Ent(n), p = Ps(e), q = Ps(Ent(!n));
@@ -184,12 +190,17 @@ static void HelpUp(int dt) {
         if (g_help[n] >= 3000) {
             Up(n, g_maxHealth[n] / 2);
             Say(n ? "Player 2 is back up." : "Player 1 is back up.");
-        } else if (!helps && !ride && g_bleedout && (g_lain[n] += dt) >= g_bleedout) {
-            Up(n, g_maxHealth[n] / 2);
-            bool beside = n && Bring();
-            Say(beside ? "Player 2 is back beside player 1." : n ? "Player 2 is back up." : "Player 1 is back up.");
-        }
+        } else if (!helps && !ride && g_reviveTime && (g_lain[n] += dt) >= g_reviveTime) {
+            Lose(n ? "Player 2 died. Nobody helped them up in time." : "Player 1 died. Nobody helped them up in time.");
+            return;
+        } else if (!g_down[!n] && !Link(E0) && !Link(E1) && d >= 130 * 130 && ShutIn(n) && Bring(n))
+            Say(n ? "Player 2 was shut in, and lies beside player 1 now." : "Player 1 was shut in, and lies beside player 2 now.");
     }
+}
+
+int ReviveLeft() {
+    int n = g_down[1];
+    return g_down[n] && g_reviveTime ? std::max(1, (g_reviveTime - g_lain[n] + 999) / 1000) : 0;
 }
 
 int HelpedUp() {
@@ -369,8 +380,57 @@ __asm__(".globl _CmdEntry\n"
         " pushl $0x4e7bc0\n"
         " ret\n");
 
-void SetBleedout(int seconds) {
-    g_bleedout = std::max(0, seconds) * 1000;
+// What a player picks up is told on their own screen only. The game writes nothing for any other player than the host, and
+// the guest's game gets the host's texts with the stream: player 2's go out as "gm2", and the guest's game leaves out the
+// host's.
+extern "C" void __cdecl Picked(const char* s) {
+    if (!g_joined || strncmp(s, "gm ", 3)) return;
+    char b[300];
+    snprintf(b, sizeof b, "gm2%s", s + 2);
+    Tell(b);
+}
+
+extern "C" void PickedEntry(); // eax: the text, ecx: the player
+extern "C" void HealedEntry(); // makes the text for a health pack, edi: the player's entity
+__asm__(".globl _PickedEntry\n_PickedEntry:\n"
+        " cmpl $1,%ecx\n je 1f\n pushl $0x447740\n ret\n"
+        "1: pushl %eax\n call _Picked\n addl $4,%esp\n ret\n"
+        ".globl _HealedEntry\n_HealedEntry:\n"
+        " pushl 8(%esp)\n pushl 8(%esp)\n movl $0x43f990,%eax\n call *%eax\n addl $8,%esp\n"
+        " cmpl $0x1b160fc,%edi\n jne 1f\n" // E1
+        " pushl %eax\n pushl %eax\n call _Picked\n addl $4,%esp\n popl %eax\n1: ret\n");
+static_assert(E1 == 0x1b160fc, "HealedEntry");
+
+// Guest: a command of the host's game.
+static void __cdecl GuestCommand() {
+    const char** word = (const char**)0x6bb680;
+    auto run = (void(__cdecl*)())0x4a6ad0;
+    if (G(u32, 0x6c0280) > 1) {
+        if (!strcmp(word[0], "gm") &&
+            (!strncmp(word[1], "GAME_PICKUP_", 12) || !strcmp(word[1], "GAME_CANT_GET_PRIMARY_WEAP_MESSAGE")))
+            return;
+        if (!strcmp(word[0], "gm2")) {
+            const char* was = word[0];
+            word[0] = "gm";
+            run();
+            word[0] = was;
+            return;
+        }
+    }
+    run();
+}
+
+void HookPickups() {
+    if (g_guest) {
+        for (u32 c : {0x40f44f, 0x4a7215}) HookCall(c, (void*)GuestCommand);
+        return;
+    }
+    for (u32 c : {0x5210ba, 0x5216d2, 0x521536, 0x521b9e, 0x521bf3}) HookCall(c, (void*)PickedEntry);
+    HookCall(0x52197b, (void*)HealedEntry);
+}
+
+void SetReviveTime(int seconds) {
+    g_reviveTime = std::max(0, seconds) * 1000;
 }
 
 void HookHealth() {

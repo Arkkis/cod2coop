@@ -67,6 +67,16 @@ static void KeepIt() {
     Log("checkpoint in %s at %d: player 2 kept with health %d", k.map, k.time, k.health);
 }
 
+static u32 g_keptCannon;
+
+static void SeatGuest(u32 v, bool on) {
+    u32 &busy = G(u32, Vehicle(v) + 0x174), &flags = G(u32, v + 0x10);
+    busy = on ? busy | 1 : busy & ~1u;
+    flags = on ? flags | 0x20000 : flags & ~0x20000u;
+    Rides(v) = on ? Number(E1) : NOBODY;
+    Rides(E1) = on ? EntNo(v) : NOBODY;
+}
+
 extern "C" {
 u32 keepRet;
 
@@ -75,6 +85,9 @@ void __cdecl Keep() {
     KeepIt();
     HideTrees(true);
     g_hidden = Ps(E1);
+    // in the save nobody is on the guest's cannon
+    g_keptCannon = Cannon(E1);
+    if (g_keptCannon) SeatGuest(g_keptCannon, false);
     Ps(E1) = 0;
     if (g_tank) {
         InUse(g_tank) = 0;
@@ -87,6 +100,7 @@ void __cdecl Keep() {
 void __cdecl KeepEnd() {
     HideTrees(false);
     Ps(E1) = g_hidden;
+    if (g_keptCannon) SeatGuest(g_keptCannon, true);
     if (g_tank) {
         InUse(g_tank) = 1;
         Link(E1) = g_hideLink;

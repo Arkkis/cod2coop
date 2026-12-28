@@ -23,6 +23,7 @@ struct Mate {
 static Marker g_mark[2];
 static Mate g_mate;
 static int g_helped; // percent: how far the one who is down has been helped up
+static int g_left;   // seconds until they die, or 0
 
 // ---- the key
 
@@ -119,7 +120,7 @@ static void Regroup() {
         Say("Help the one who is down first.");
     else if (Bring())
         Say("Player 2 is back beside player 1.");
-    else if (!Link(E0) && !Link(E1))
+    else if (!Riding(E0) && !Riding(E1))
         Say("There is no room for player 2 here.");
 }
 
@@ -171,6 +172,8 @@ void Tags() {
     }
     int helped = HelpedUp() / 4 * 4;
     if (fresh || helped != g_helped) SendValue("helped", std::to_string(g_helped = helped));
+    int left = ReviveLeft();
+    if (fresh || left != g_left) SendValue("left", std::to_string(g_left = left));
     // the guest's game knows the host's place only while they could see each other
     int down = (g_down[0] ? 1 : 0) | (g_down[1] || g_over ? 2 : 0) | 4;
     float *o = Origin(E0), d = 0, yaw = PsAngles(Ps(E0))[1], turned = fabsf(remainderf(yaw - g_mate.yaw, 360));
@@ -185,7 +188,7 @@ void Tags() {
 
 void ClearTags() {
     g_mark[0].on = g_mark[1].on = false;
-    g_mate.down = g_helped = 0;
+    g_mate.down = g_helped = g_left = 0;
 }
 
 // ---- guest
@@ -195,6 +198,10 @@ bool GuestDown() {
     return g_mate.down & 2;
 }
 
+bool MeDown() {
+    return NetUp() && g_mate.down & 4 && g_mate.down & (g_host ? 1 : 2);
+}
+
 bool TakeTag(const char* name, const char* v) {
     if (!strcmp(name, "mate")) {
         sscanf(v, "%f %f %f %d %f", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down, &g_mate.yaw);
@@ -202,6 +209,10 @@ bool TakeTag(const char* name, const char* v) {
     }
     if (!strcmp(name, "helped")) {
         g_helped = atoi(v);
+        return true;
+    }
+    if (!strcmp(name, "left")) {
+        g_left = atoi(v);
         return true;
     }
     if (strcmp(name, "mark0") && strcmp(name, "mark1")) return false;
@@ -347,6 +358,18 @@ static void HelpBar(bool me, const float* color) {
     Box(x, y, w * std::min(100.f, shown) / 100, h, color);
 }
 
+// For both players: how long the other one has to help.
+static void TimeLeft(bool me, const float* color) {
+    if (g_left <= 0) return;
+    char b[80];
+    const char* s = g_left == 1 ? "" : "s";
+    if (me)
+        snprintf(b, sizeof b, "You are down. %d second%s left to help you up", g_left, s);
+    else
+        snprintf(b, sizeof b, "%d second%s left to help player %d up", g_left, s, g_host ? 2 : 1);
+    Text(b, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.57f, color);
+}
+
 void DrawTags() {
     static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
                        kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
@@ -363,8 +386,9 @@ void DrawTags() {
           : g_host ? "Player 2"
                    : "Player 1",
           down ? kDown : kMate);
-    if (down && !(g_mate.down & (g_host ? 1 : 2))) HelpHint(at, kPlace);
+    if (down && !g_over && !(g_mate.down & (g_host ? 1 : 2))) HelpHint(at, kPlace);
     HelpBar(g_mate.down & (g_host ? 1 : 2), kPlace);
+    TimeLeft(g_mate.down & (g_host ? 1 : 2), kDown);
     for (Marker& m : g_mark) {
         if (!m.on) continue;
         bool body = m.ent && Shown(m.ent, at);
@@ -422,7 +446,25 @@ static void __cdecl Compass(float* rect, u32 material, float* color) {
     memcpy(dots, was, sizeof was);
 }
 
+// Whoever is down sees no gun in their own hands either.
+extern "C" int __cdecl NoGun() {
+    return MeDown();
+}
+
+extern "C" void GunEntry(); // draws the player's own gun and hands, ebx: their state
+__asm__(".globl _GunEntry\n"
+        "_GunEntry:\n"
+        " pushal\n"
+        " call _NoGun\n"
+        " testl %eax,%eax\n"
+        " popal\n"
+        " jne 1f\n"
+        " pushl $0x4b6d40\n"
+        "1:\n"
+        " ret\n");
+
 void HookTags() {
+    HookCall(0x4b026f, (void*)GunEntry);
     HookCall(0x4aa8a3, (void*)Compass);
     if (!g_host) return; // the guest's: AimDraw
     HookCall(0x4bfabe, (void*)HostDraw);

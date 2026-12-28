@@ -6,11 +6,13 @@
 #include <windows.h>
 #include <algorithm>
 #include "../core/shared/coop_os.h"
+#include "../build/version.h" // made by build.sh from VERSION
 
 bool g_host, g_guest;
 
 // A menu that covers the screen stops the mission: not while linked, except on the host after a mission is won.
 static u32 __cdecl hFullMenu() {
+    if (g_between) return 1; // only the menu is drawn, not the mission behind it
     return g_connState && NetUp() && (g_guest || !*g_nextMap) ? 0 : ((u32(__fastcall*)(u32))0x4cf6a0)(0x10fec30);
 }
 
@@ -51,6 +53,22 @@ static void HookExit() {
     Log("no exit hook");
 }
 
+// The game draws a cannon in use over everything else, for the player on it. The other player sees it from
+// outside, where it would cover whoever stands before it. esi = the cannon in the picture; 0x10: on top, 0x80: as usual.
+extern "C" void OwnVehicleOnTop();
+__asm__(".globl _OwnVehicleOnTop\n"
+        "_OwnVehicleOnTop:\n"
+        " testb $0x10, 0x18(%esp)\n"
+        " je 1f\n"
+        " imull $0x184, 0xf70e50, %eax\n" // the one this game's own player is on
+        " addl $0xf7eb80, %eax\n"
+        " cmpl %esi, %eax\n"
+        " je 1f\n"
+        " xorl $0x90, 0x18(%esp)\n"
+        "1:\n"
+        " movl $0x4ac6b0, %eax\n"
+        " jmp *%eax\n");
+
 // For the rest of this run of the game.
 static void Start(bool host, const char* join, bool menu) {
     g_host = host;
@@ -58,9 +76,11 @@ static void Start(bool host, const char* join, bool menu) {
     u32 a = (u32)MateEntry;
     Poke(0x4acfb4, &a, 4);
     for (u32 c : {0x44ab8c, 0x40fa2f, 0x40f8fe}) HookCall(c, (void*)hFullMenu);
+    HookCall(0x4ac87b, (void*)OwnVehicleOnTop);
     HookSettings();
     HookTags();
     HookSound();
+    HookPickups();
     if (host) {
         HookPlace();
         HookHealth();
@@ -100,7 +120,7 @@ static const char* DvarText(const char* n) {
 }
 
 // The settings on the Co-op page. d3d9.ini keeps them.
-static std::string g_online, g_bleed, g_report, g_update;
+static std::string g_online, g_revive, g_report, g_update;
 static const char* const KEYNAMES[KEYS] = {"key", "savekey", "loadkey"};
 static std::string g_keyName[KEYS] = {"T", "F5", "F9"};
 static int g_borderless; // 2: the game filled the screen before
@@ -114,7 +134,7 @@ static std::string Kept(const char* key, const char* def, const char* section = 
 
 static void ShowSettings() {
     SetDvar("coop_online", atoi(g_online.c_str()) ? "yes" : "no");
-    SetDvar("coop_bleedout", atoi(g_bleed.c_str()) ? (g_bleed + " seconds").c_str() : "never");
+    SetDvar("coop_revive", atoi(g_revive.c_str()) ? (g_revive + " seconds").c_str() : "never");
     for (int k = 0; k < KEYS; k++) SetDvar((std::string("coop_") + KEYNAMES[k]).c_str(), g_keyName[k].c_str());
     SetDvar("coop_report", g_report == "off" ? "no" : "yes");
     SetDvar("coop_update", g_update == "off" ? "no" : "yes");
@@ -123,11 +143,11 @@ static void ShowSettings() {
 
 static void LoadSettings() {
     g_online = Kept("online", "1");
-    g_bleed = Kept("bleedout", "45");
+    g_revive = Kept("revive", "60");
     g_report = Kept("report", "ask", "crash");
     g_update = Kept("check", "ask", "update");
     g_borderless = atoi(Kept("borderless", "0").c_str());
-    if (!isdigit((u8)g_bleed[0])) g_bleed = "45";
+    if (!isdigit((u8)g_revive[0])) g_revive = "60";
     for (int k = 0; k < KEYS; k++) SetKey(k, ""); // so that the old ones are in nobody's way
     for (int k = 0; k < KEYS; k++) {
         std::string s = Kept(KEYNAMES[k], g_keyName[k].c_str());
@@ -137,7 +157,7 @@ static void LoadSettings() {
         }
         g_keyName[k] = s;
     }
-    SetBleedout(atoi(g_bleed.c_str()));
+    SetReviveTime(atoi(g_revive.c_str()));
     ShowSettings();
 }
 
@@ -169,13 +189,13 @@ static void Change(const std::string& what) {
     if (what == "online") {
         g_online = atoi(g_online.c_str()) ? "0" : "1";
         CoopIniWrite("coop", "online", g_online.c_str());
-    } else if (what == "bleedout") {
-        int now = atoi(g_bleed.c_str()), next = 0;
-        for (int s : {90, 60, 45, 30, 15})
+    } else if (what == "revive") {
+        int now = atoi(g_revive.c_str()), next = 0;
+        for (int s : {180, 120, 90, 60, 45, 30})
             if (s > now) next = s;
-        g_bleed = std::to_string(next);
-        CoopIniWrite("coop", "bleedout", g_bleed.c_str());
-        SetBleedout(next);
+        g_revive = std::to_string(next);
+        CoopIniWrite("coop", "revive", g_revive.c_str());
+        SetReviveTime(next);
     } else if (what == "report") {
         g_report = g_report == "off" ? "ask" : "off";
         CoopIniWrite("crash", "report", g_report.c_str());
@@ -274,11 +294,12 @@ static void CoopMenu() {
         SetDvar("coop_status", "");
         SetDvar("coop_invite", "");
         SetDvar("coop_notice", "");
+        SetDvar("coop_version", (std::string("Co-op " MOD_VERSION "   Game ") + DvarText("shortversion")).c_str());
         LoadSettings();
         return;
     }
     std::string what = DvarText("coop_do");
-    bool change = what == "online" || what == "bleedout" || what == "key" || what == "savekey" || what == "loadkey" ||
+    bool change = what == "online" || what == "revive" || what == "key" || what == "savekey" || what == "loadkey" ||
                   what == "borderless" || what == "report" || what == "update";
     if (change || what == "bug" || what == "copy" || what == "paste") SetDvar("coop_do", "");
     if (what == "bug") ReportBug();

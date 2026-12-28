@@ -161,6 +161,24 @@ static bool Ends(NetRec& r) {
     return false;
 }
 
+// The host is on the screen between two missions, and the guest too: the game stands still in CoopRead, so the screen is
+// drawn from here. Without it its fade from black would stop at the first picture.
+bool g_between;
+static void DrawBetween() {
+    static DWORD last;
+    DWORD now = GetTickCount();
+    if (g_connState != 4 || !(g_catcher & 8) || G(int, 0x1cbad74) != 15 || now - last < 30) return;
+    G(int, 0x617d98) += std::min<int>(now - last, 100); // the menu's clock
+    last = now;
+    int& mouse = G(int, 0x10fec40);
+    int y = mouse;
+    mouse = 9999; // no mouse pointer: there is nothing to click
+    g_between = true;
+    ((void(__cdecl*)())0x40fba0)(); // the game draws a picture
+    mouse = y;
+    g_between = false;
+}
+
 bool CoopRead(void* p, int n, int h, int* got) {
     if (!g_guest || !h || h != g_demoFile) return false;
     if ((g_again || g_drop || g_late || g_quick == 1) && g_demoPlaying) {
@@ -211,6 +229,7 @@ bool CoopRead(void* p, int n, int h, int* got) {
             }
             waited = true;
             ReportBeat();
+            DrawBetween();
             if (GetTickCount() - t0 > 1000) {
                 MSG m;
                 PeekMessageA(&m, 0, 0, 0, PM_NOREMOVE);
