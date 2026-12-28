@@ -22,6 +22,7 @@ struct Mate {
 // Both sides: what is shown. The guest's comes from the host.
 static Marker g_mark[2];
 static Mate g_mate;
+static int g_helped; // percent: how far the one who is down has been helped up
 
 // ---- the key
 
@@ -166,8 +167,10 @@ void Tags() {
         sent[n] = b;
         SendValue(n ? "mark1" : "mark0", b);
     }
+    int helped = HelpedUp() / 4 * 4;
+    if (fresh || helped != g_helped) SendValue("helped", std::to_string(g_helped = helped));
     // the guest's game knows the host's place only while they could see each other
-    int down = (g_down[0] ? 1 : 0) | (g_down[1] ? 2 : 0) | 4;
+    int down = (g_down[0] ? 1 : 0) | (g_down[1] || g_over ? 2 : 0) | 4;
     float *o = Origin(E0), d = 0, yaw = PsAngles(Ps(E0))[1], turned = fabsf(remainderf(yaw - g_mate.yaw, 360));
     for (int i = 0; i < 3; i++) d += fabsf(o[i] - g_mate.at[i]);
     if (!fresh && d < 80 && turned < 30 && down == g_mate.down) return;
@@ -180,14 +183,23 @@ void Tags() {
 
 void ClearTags() {
     g_mark[0].on = g_mark[1].on = false;
-    g_mate.down = 0;
+    g_mate.down = g_helped = 0;
 }
 
 // ---- guest
 
+// Their health does not tell: a hit can leave 1 to a player who still stands.
+bool GuestDown() {
+    return g_mate.down & 2;
+}
+
 bool TakeTag(const char* name, const char* v) {
     if (!strcmp(name, "mate")) {
         sscanf(v, "%f %f %f %d %f", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down, &g_mate.yaw);
+        return true;
+    }
+    if (!strcmp(name, "helped")) {
+        g_helped = atoi(v);
         return true;
     }
     if (strcmp(name, "mark0") && strcmp(name, "mark1")) return false;
@@ -282,6 +294,33 @@ static void HelpHint(const float* at, const float* color) {
     Text(b, G(int, 0xf79138) + G(int, 0xf79140) / 2, G(int, 0xf7913c) + G(int, 0xf79144) * 0.62f, color);
 }
 
+static void Box(float x, float y, float w, float h, const float* color) {
+    u32 white = G(u32, 0x1107440);
+    if (white)
+        ((void(__cdecl*)(float, float, float, float, float, float, float, float, const float*, u32))G(u32, 0x617b5c))(
+            x, y, w, h, 0, 0, 1, 1, color, white);
+}
+
+// For both players, under the hint: how far the one who is down has been helped up.
+static void HelpBar(bool me, const float* color) {
+    static const float kBack[4] = {0, 0, 0, 0.6f};
+    static float shown;
+    static DWORD last;
+    DWORD now = GetTickCount();
+    float step = std::min<DWORD>(now - last, 100) * 0.1f; // percent; the values come in steps
+    last = now;
+    if (g_helped <= 0) {
+        shown = 0;
+        return;
+    }
+    shown += std::min(step, std::max(-step, g_helped - shown));
+    float sw = G(int, 0xf79140), sh = G(int, 0xf79144), w = sh * 0.3f, h = sh * 0.014f, edge = std::max(1.f, sh / 480);
+    float x = G(int, 0xf79138) + (sw - w) / 2, y = G(int, 0xf7913c) + sh * 0.64f;
+    if (me) Text("Getting up", x + w / 2, G(int, 0xf7913c) + sh * 0.62f, color);
+    Box(x - edge, y - edge, w + 2 * edge, h + 2 * edge, kBack);
+    Box(x, y, w * std::min(100.f, shown) / 100, h, color);
+}
+
 void DrawTags() {
     static const float kMate[4] = {0.6f, 0.85f, 1, 0.8f}, kDown[4] = {1, 0.35f, 0.25f, 1},
                        kEnemy[4] = {1, 0.3f, 0.2f, 0.9f}, kPlace[4] = {1, 0.85f, 0.3f, 0.9f};
@@ -299,6 +338,7 @@ void DrawTags() {
                    : "Player 1",
           down ? kDown : kMate);
     if (down && !(g_mate.down & (g_host ? 1 : 2))) HelpHint(at, kPlace);
+    HelpBar(g_mate.down & (g_host ? 1 : 2), kPlace);
     for (Marker& m : g_mark) {
         if (!m.on) continue;
         bool body = m.ent && Shown(m.ent, at);

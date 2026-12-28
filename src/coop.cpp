@@ -254,6 +254,12 @@ static int __cdecl hTextKey(u32 menu, u32 item, int key) {
     return ((int(__cdecl*)(u32, u32, int))0x4ca820)(menu, item, key);
 }
 
+// What the box for the code holds; "" when it is only spaces.
+static std::string JoinText() {
+    std::string to = DvarText("coop_join");
+    return to.find_first_not_of(' ') == std::string::npos ? "" : to;
+}
+
 // The Co-op page (menu.cpp) sets coop_do and coop_join, and shows coop_role, coop_status, coop_invite and the settings.
 static void CoopMenu() {
     static bool made;
@@ -297,7 +303,7 @@ static void CoopMenu() {
         ShowSettings();
     }
     Change(change ? what : "");
-    const char* r = g_host ? "host" : g_guest ? "guest" : "none";
+    const char* r = g_host ? "host" : !g_guest ? "none" : NetUp() ? "guest" : "join";
     if (strcmp(r, role)) {
         snprintf(role, sizeof role, "%s", r);
         SetDvar("coop_role", r);
@@ -312,6 +318,10 @@ static void CoopMenu() {
             strcpy(invite, i);
             SetDvar("coop_invite", i);
         }
+        if (what == "join") {
+            SetDvar("coop_do", "");
+            if (g_guest && !NetUp()) NetJoin(JoinText().c_str());
+        }
         return;
     }
     if (what != "host" && what != "join") return;
@@ -324,10 +334,8 @@ static void CoopMenu() {
         }
         return;
     }
-    std::string to = DvarText("coop_join");
-    if (to.find_first_not_of(' ') == std::string::npos) to.clear();
     SetDvar("coop_do", "");
-    Start(what == "host", what == "join" ? to.c_str() : "", true);
+    Start(what == "host", what == "join" ? JoinText().c_str() : "", true);
 }
 
 // Each frame: a link that came or went.

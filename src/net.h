@@ -57,6 +57,7 @@ struct NetRec {
 
 // join: the code or address typed in the menu, or "": from the menu, the first host found on this network. menu: online unless the settings say otherwise.
 void NetStart(bool host, const char* join, bool menu);
+void NetJoin(const char* join); // guest: leaves what it was joining and joins this one, as from the menu
 bool NetUp();
 bool NetTake();                                       // true once for each new link, which counts as up from then on
 void NetStatus(char* status, char* invite, int size); // for the menu

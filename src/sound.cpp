@@ -334,8 +334,10 @@ static void __cdecl hPlay(u32 ref) {
 }
 
 // The guest's game leaves out the one at the host; the host's game leaves out random sounds that are not for them.
+// A hurt host's breath is the host's own: the guest's comes with TellSound, not through here.
 extern "C" bool __cdecl Twice(const char* alias, u32 n, const float* at) {
     if (g_host) return AmbientSilent(n);
+    if (g_guest && alias && !_strnicmp(alias, "breathing_", 10)) return true;
     return g_guest && alias && at && ForPlayer(alias) && n < 1024 && G(u8, 0xf7eaf8 + n * 0x184 + 0xa0) != SOLDIER &&
            Near(at, (float*)0xf7ec40, 100);
 }

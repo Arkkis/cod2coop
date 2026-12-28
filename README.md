@@ -31,7 +31,7 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
 - The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** loads the last save.
 - A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back.
-  Each start of the host's game makes a new invite code and the old one stops working: after a restart, give the friend the new one.
+  Each start of the host's game makes a new invite code and the old one stops working: after a restart, give the friend the new one, to enter on the **Co-op** page.
 - Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.
 - Only the host can restart the mission or load a save; the friend's game says so.
 - Use the same version of the mod on both PCs. The Co-op page shows both versions if they differ; some versions cannot play together at all, and it says that too.

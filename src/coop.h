@@ -24,7 +24,6 @@ void HookHost();
 // ---- playback.cpp: the guest's game plays the host's stream
 void GuestLink();
 void GuestFrame();
-extern bool g_demoLevel; // the mission that is up came from a playback: the game must not run it by itself
 void GuestLevel(); // every frame, whatever the role
 void EndLate();
 void HookPlayback();
@@ -48,11 +47,13 @@ extern int g_red, g_redEnd;
 void Tell(const char* s); // a server command for the guest
 void TellSound(const char* alias); // only the guest hears it
 void Say(const char* s);  // a message on both screens
+extern bool g_over; // both were down, the mission is lost
 extern int g_upAt; // when player 1 last got up
 void Up(int n, int health);
 // instead of the game's death
 void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* dir, int place);
 void Downed(); // each server frame
+int HelpedUp(); // how far the one who is down has been helped up, in percent
 void HurtScreen(u32 huds);
 void SetBleedout(int seconds); // until a downed player gets up without help; 0: never
 void HookHealth();
@@ -119,6 +120,7 @@ void KeyIs(int n, bool held, int time);
 void Tags(); // each server frame
 void ClearTags();
 bool TakeTag(const char* name, const char* value); // from the host
+bool GuestDown(); // in the guest's game
 void DrawTags();
 void HookTags();
 

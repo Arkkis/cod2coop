@@ -126,7 +126,7 @@ struct Input {
 
 static std::deque<Input> g_mine;
 static u32 g_mineN;
-static std::atomic<bool> g_linked, g_bye, g_byeDone;
+static std::atomic<bool> g_linked, g_bye, g_byeDone, g_rejoin;
 static bool g_isHost;
 // each link has a number; the game's side sees it as up once it has taken it
 static std::atomic<u32> g_linkNo, g_taken;
@@ -685,6 +685,7 @@ static void SendWaiting(u32 now) {
 static bool g_fromMenu;
 static char g_to[128]; // what the player typed in the menu
 static bool g_search;  // for a host on this network
+static char g_newTo[128]; // the next g_to, once g_rejoin is set
 
 static void Setting(const char* env, const char* key, char* out, int size) {
     const char* e = getenv(env);
@@ -696,6 +697,8 @@ static void Setting(const char* env, const char* key, char* out, int size) {
 
 // To an address, or by the host's invite code.
 static bool GuestSocket(u32 now) {
+    g_tag = 0; // an earlier code's
+    g_key.clear();
     char to[128];
     if (g_to[0])
         snprintf(to, sizeof to, "%s", g_to);
@@ -713,7 +716,8 @@ static bool GuestSocket(u32 now) {
     if (!got && CoopShortRead(to, plain, sizeof plain)) {
         NatLookupStart(plain);
         int r;
-        while ((r = NatLookupPoll(&code)) == 2 && !g_bye) CoopSleepMs(20);
+        while ((r = NatLookupPoll(&code)) == 2 && !g_bye && !g_rejoin) CoopSleepMs(20);
+        if (r == 2) return false;
         got = r == 1;
         if (got) {
             last = code;
@@ -855,6 +859,19 @@ static void Run() {
             g_byeDone = true;
             return;
         }
+        // the player entered another code
+        if (g_rejoin.exchange(false)) {
+            if (g_linked)
+                for (int i = 0; i < 5; i++) Send(BYE, 0, 0, 1, 0, 0);
+            {
+                std::lock_guard<std::mutex> l(g_mx);
+                memcpy(g_to, g_newTo, sizeof g_to);
+            }
+            g_fromMenu = true;
+            other = false;
+            drop(wait);
+            tryAt = now;
+        }
         // nobody answers: look the code up again
         if (!g_linked && !g_isHost && open && (int)(now - tryAt) > 30000) {
             NatStop();
@@ -940,6 +957,14 @@ static void Run() {
         ShowTraffic(now);
         NetStats(g_isHost ? "host" : "guest", (float)g_rtt, [](uint32) { return "all"; }, "");
     }
+}
+
+void NetJoin(const char* join) {
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        snprintf(g_newTo, sizeof g_newTo, "%s", join);
+    }
+    g_rejoin = true;
 }
 
 void NetStart(bool host, const char* join, bool menu) {

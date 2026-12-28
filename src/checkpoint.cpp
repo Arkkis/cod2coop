@@ -187,6 +187,7 @@ void Join(bool all) {
             Tell("closedeadscreen");
         }
         g_red = g_redEnd = 0;
+        g_over = false;
         for (int i = 0; i < 2; i++) {
             g_down[i] = false;
             g_maxHealth[i] = Health(Ent(i));

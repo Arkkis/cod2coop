@@ -333,7 +333,7 @@ static void __cdecl hFrame(int a, int b) {
     u32 e = E1;
     bool load = g_loaded;
     g_loaded = false;
-    if (g_foreign || g_demoLevel) return;
+    if (g_foreign) return;
     // their place is taken by something else, and the world stands still until the mission starts over
     if (load && g_host && InUse(e) && ClassName(e)) {
         Log("a save without player 2");

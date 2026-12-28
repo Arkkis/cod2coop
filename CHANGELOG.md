@@ -4,6 +4,17 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The friend can enter another invite code without restarting the game: after a wrong code, a failed join or a lost connection the Co-op page shows the box for the code again.
+- The guest's shots no longer sound and kick twice.
+- Stairs no longer shake the guest's view, and on the other screen a player's body no longer hops from step to step.
+- The guest's game no longer crashes when the host goes on to the next level or their mission starts over: the fix in 0.1.3 did not work.
+- The guest no longer hears the host's heavy breathing when the host is hurt, as if they were hurt themselves.
+- The guest heals again: after a mission started over or changed, a badly hurt guest could stay hurt with a red screen, and one hit put them down.
+- The guest's aim no longer gets stuck or slow after a hit that leaves them badly hurt but still on their feet.
+- A bar on both screens shows how far a downed player has been helped up.
+- The host no longer sees and hears themselves shoot while they are down.
+- When both players are down, the guest lies down too and a line on the screen says so before the mission starts over.
+
 ## 0.1.3
 
 - The invite code is new each time the host starts the game, and old codes stop working. After a restart of the host's game the friend needs the new code. The old key file `coop-host.key` is removed.

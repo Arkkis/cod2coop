@@ -372,7 +372,7 @@ static void Notices() {
 
 // While the game waits for the graphics card it runs its own mission on, except in a demo. Between the end of a
 // playback and the closing of its level that would be the host's mission, whose scripts find no player here.
-bool g_demoLevel;
+static bool g_demoLevel;
 
 void GuestLevel() {
     if (g_demoPlaying)
@@ -383,6 +383,11 @@ void GuestLevel() {
 
 static void hWaitCard() {
     ((void (*)())(g_demoPlaying || g_demoLevel ? 0x40eed0 : 0x44ac80))();
+}
+
+// The same for a frame of the mission that was put off until the next command.
+static void __cdecl hOwnFrame(int a, int b) {
+    if (!g_demoLevel) ((void(__cdecl*)(int, int))0x4da970)(a, b);
 }
 
 void GuestFrame() {
@@ -423,18 +428,45 @@ __asm__(".globl _DrawEntry\n"
         " jmp *%edx\n");
 
 static u32 g_isDemo = 1;
+// The guest's own shots and hits come from the prediction, at once. Only without it are they taken from the stream too:
+// otherwise each shot would sound and kick twice.
+static u32 g_follows = 1;
+
+// The guest's eye follows the ground gently: each step of a stair would jolt it, and the game's own easing, 100 ms from
+// one step to the next, does not get past that. What the eye is still behind goes where the game keeps its own.
+static void Stairs() {
+    static float behind, was;
+    static int last;
+    const float SOFT = 90, MOST = 24; // milliseconds, units
+    u32 p = 0xf708e8;
+    int now = G(int, 0xf708dc), past = now - last;
+    float left = 1 - (now - G(int, 0xf79088)) / 100.f; // of the correction, which fades out by itself
+    float z = PsOrigin(p)[2] + (left > 0 && left < 1 ? G(float, 0xf79094) * left : 0), moved = z - was;
+    last = now;
+    was = z;
+    if (past < 0 || past > 500 || fabsf(moved) > 64) behind = 0; // another place
+    else {
+        // jumps and falls stay as they are, and so does a ride
+        if (!G(int, p + 4) && PsGround(p) != (int)NOBODY) behind += moved;
+        behind *= expf(-past / SOFT);
+        behind = behind > MOST ? MOST : behind < -MOST ? -MOST : behind;
+    }
+    G(float, 0xf79098) = behind;
+    G(int, 0xf7909c) = now;
+}
 
 // The game's own movement prediction, which it leaves out while playing a recording.
 static void __cdecl hPredict() {
     u32 snap = G(u32, 0xf5bd28);
     if (g_demoPlaying && snap)
-        G(u32, 0xf5bd08) = G(int, snap + 8 + 0x108) <= 1; // a downed player only follows the host
+        G(u32, 0xf5bd08) = g_follows = GuestDown() && G(int, snap + 8 + 0x108) <= 1; // then they only follow the host
     if (g_demoPlaying && snap) LogState(G(int, snap + 4), snap + 8);
     ((void(__cdecl*)())0x4b9cf0)();
     float* e = (float*)0xf7908c;
     // a small correction of the place fades out. A big one, as after a load, would put the eye outside the world
     // meanwhile
     if (!(fabsf(e[0]) + fabsf(e[1]) + fabsf(e[2]) < 64)) e[0] = e[1] = e[2] = 0;
+    if (g_demoPlaying && snap) Stairs();
 }
 
 // The stream names the players' animations by number: they must be there before the first frame.
@@ -473,6 +505,9 @@ void HookPlayback() {
         Poke(c, j, 5);
     }
     for (u32 a : {0x4afc7e, 0x4b0209}) HookCall(a, (void*)hWaitCard);
+    for (u32 a : {0x44a8ae, 0x41b2e1}) HookCall(a, (void*)hOwnFrame);
+    // With a menu open a playback that ends leaves its level open, and the host's next mission would never start here.
+    Poke(0x408346, "\x90\x90", 2);
     HookCall(0x4b0232, (void*)hCommand);
     HookCall(0x4a6808, (void*)EarlySound);
     HookCall(0x4a6811, (void*)EarlySound);
@@ -480,4 +515,5 @@ void HookPlayback() {
     HookCall(0x40fe9b, (void*)DrawEntry);
     HookCall(0x4ba213, (void*)hPredict);
     Imm(0x4bb6a5, 0xf5bd08, (u32)&g_isDemo);
+    Imm(0x4a4b92, 0xf5bd08, (u32)&g_follows);
 }

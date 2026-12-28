@@ -6,6 +6,7 @@
 #include <algorithm>
 
 bool g_down[2];
+bool g_over; // both were down: player 2 lies there until the mission starts over
 int g_upAt;
 static int g_help[2], g_lain[2]; // ms: helped, and down
 static int g_bleedout;           // ms until a downed player gets up without help; 0: never
@@ -33,6 +34,7 @@ void Up(int n, int health) {
     u32 e = Ent(n);
     g_down[n] = false;
     if (!n) g_upAt = g_time;
+    if (n) g_over = false;
     g_help[n] = g_lain[n] = 0;
     Flags(e) &= ~0x25u;
     Health(e) = health;
@@ -55,6 +57,8 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
         Up(0, 0);
         Up(1, 1);
         Flags(E1) |= 5;
+        g_over = true;
+        Say("Both players are down.");
         oDie(E0, E0, E0, 100000, 12, 0, 0, 0);
         return;
     }
@@ -188,6 +192,11 @@ static void HelpUp(int dt) {
     }
 }
 
+int HelpedUp() {
+    int n = g_down[1];
+    return g_down[n] ? std::min(100, g_help[n] / 30) : 0;
+}
+
 // The mission's scripts look after player 1 only: the same rules for player 2.
 static void Heal() {
     static int hurt, was, kept, breath, step;
@@ -198,6 +207,7 @@ static void Heal() {
         hurt = now;
         g_red = 0;
     }
+    if (now < step) step = 0; // another mission or an older save: they would not heal until its time is reached again
     if (now < breath - 2000 || now < g_safe - 5000) breath = g_safe = 0;
     if (h > was) was = h;
     if (h >= top) {
@@ -328,13 +338,24 @@ void HurtScreen(u32 huds) {
     }
 }
 
-// A player's command, just before the game uses it: whoever is down lies, and neither walks nor shoots.
+// Whoever is down lies, and neither walks nor shoots.
+static void Lie(u32 cmd) {
+    G(u32, cmd + 4) = 0x100;
+    G(u32, cmd + 0x18) = 0;
+}
+
+// The same for the host's picture, which runs their commands ahead of the server: it would show and sound shots that
+// the server leaves out.
+static void __cdecl HostAhead(u32 move) {
+    if (g_down[0]) Lie(move + 4);
+    ((void(__cdecl*)(u32))0x50cc10)(move);
+}
+
+// A player's command, just before the game uses it.
 extern "C" void __cdecl CmdHook(u32 e) {
     int n = EntNo(e);
-    if (n > 1 || !(g_down[n] || (n && g_tank && g_tankOut))) return;
-    u32 c = Ps(e) + 0x85c4;
-    G(u32, c + 4) = 0x100;
-    G(u32, c + 0x18) = 0;
+    if (n > 1 || !(g_down[n] || (n && (g_over || (g_tank && g_tankOut))))) return;
+    Lie(Ps(e) + 0x85c4);
 }
 
 extern "C" void CmdEntry();
@@ -354,6 +375,7 @@ void SetBleedout(int seconds) {
 
 void HookHealth() {
     HookCall(0x4e7f32, (void*)CmdEntry);
+    HookCall(0x4ba12b, (void*)HostAhead);
     HookCall(0x4f33ef, (void*)BlurHook);
     HookCall(0x4e8ec8, (void*)BlurHook);
     oDamaged = (Damage)Hook(0x528050, (void*)hDamaged, 9, "\x83\xec\x20\x53\x55\x8b\x6c\x24\x2c");

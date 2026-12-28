@@ -754,7 +754,7 @@ static struct {
     struct {
         int t;
         float v[4];
-    } h[16];
+    } h[32];
 
     u32 n, m;
     int behind[40];
@@ -767,16 +767,29 @@ void Sample(int k) {
     int t = PsTime(p);
     float v[4] = {PsOrigin(p)[0], PsOrigin(p)[1], PsOrigin(p)[2], PsAngles(p)[1]};
     if (a.n) {
-        auto& l = a.h[(a.n - 1) & 15];
+        auto& l = a.h[(a.n - 1) & 31];
         if (t == l.t) {
             memcpy(l.v, v, 16);
             return;
         }
         if (t < l.t || t - l.t > 500 || hypotf(v[0] - l.v[0], v[1] - l.v[1]) + fabsf(v[2] - l.v[2]) > 100) a.n = 0;
     }
-    auto& s = a.h[a.n++ & 15];
+    auto& s = a.h[a.n++ & 31];
     s.t = t;
     memcpy(s.v, v, 16);
+}
+
+// Place and yaw at a time, between the two samples around it.
+static void TrackAt(int k, float t, float* v) {
+    auto& a = g_track[k];
+    u32 i = a.n - 1, first = a.n > 32 ? a.n - 32 : 0;
+    while (i > first && a.h[i & 31].t > t) i--;
+    auto& x = a.h[i & 31];
+    auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 31];
+    float w = y.t > x.t ? (t - x.t) / (y.t - x.t) : 0;
+    w = w < 0 ? 0 : w > 1 ? 1 : w;
+    for (int j = 0; j < 3; j++) v[j] = x.v[j] + (y.v[j] - x.v[j]) * w;
+    v[3] = x.v[3] + remainderf(y.v[3] - x.v[3], 360) * w;
 }
 
 void Smooth(int k) {
@@ -788,7 +801,7 @@ void Smooth(int k) {
         a.m = 0;
         return;
     }
-    int now = g_time, low = a.behind[a.m++ % 40] = a.h[(a.n - 1) & 15].t - now;
+    int now = g_time, low = a.behind[a.m++ % 40] = a.h[(a.n - 1) & 31].t - now;
     for (u32 i = 0; i < 40 && i < a.m; i++)
         if (a.behind[i] < low) low = a.behind[i];
     float want = (float)(now + low);
@@ -797,12 +810,13 @@ void Smooth(int k) {
         a.clock = want;
     else
         a.clock += (want - a.clock) * (want < a.clock ? 0.4f : 0.08f);
-    u32 i = a.n - 1, first = a.n > 16 ? a.n - 16 : 0;
-    while (i > first && a.h[i & 15].t > a.clock) i--;
-    auto& x = a.h[i & 15];
-    auto& y = a.h[(i + 1 < a.n ? i + 1 : i) & 15];
-    float w = y.t > x.t ? (a.clock - x.t) / (y.t - x.t) : 0;
-    w = w < 0 ? 0 : w > 1 ? 1 : w;
-    for (int j = 0; j < 3; j++) BodyAt(e)[j] = x.v[j] + (y.v[j] - x.v[j]) * w;
-    BodyYaw(e) = x.v[3] + remainderf(y.v[3] - x.v[3], 360) * w + g_turn[k];
+    float v[4], z = 0;
+    // the height is the mean of the last 100 ms: on stairs the body would hop from step to step
+    for (int ago : {100, 75, 50, 25, 0}) {
+        TrackAt(k, a.clock - ago, v);
+        z += v[2] / 5;
+    }
+    v[2] = z;
+    for (int j = 0; j < 3; j++) BodyAt(e)[j] = v[j];
+    BodyYaw(e) = v[3] + g_turn[k];
 }
