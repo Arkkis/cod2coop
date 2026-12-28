@@ -4,6 +4,10 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.7
+
+- After the host loads a save, the guest no longer sees a car or another wrong model around their own gun: the guest has their hands back.
+
 ## 0.1.6
 
 - The host no longer sees the guest as an enemy soldier: both players look like the nearest friendly soldier, also when an enemy is closer.

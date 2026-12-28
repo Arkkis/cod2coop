@@ -155,6 +155,8 @@ static void Return() {
     u32 p0 = Ps(E0), p1 = Ps(E1);
     const Kept& k = *g_back;
     memcpy((void*)p1, k.ps, PSSZ);
+    // the hands are a model number, and those are dealt anew when a save is loaded
+    G(int, p1 + 0xc0) = G(int, p0 + 0xc0);
     PsTime(p1) = PsTime(p0);
     PsFlags(p1) &= 0xefffffff;
     G(u32, p1 + 0xa8) = 1;
