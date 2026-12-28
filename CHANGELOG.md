@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.4
+
 - The friend can enter another invite code without restarting the game: after a wrong code, a failed join or a lost connection the Co-op page shows the box for the code again.
 - The guest's shots no longer sound and kick twice.
 - Stairs no longer shake the guest's view, and on the other screen a player's body no longer hops from step to step.
