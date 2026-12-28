@@ -26,11 +26,11 @@ The files are not signed, so Windows may warn ("Windows protected your PC": **Mo
    In the first mission both players see their co-op keys for a few seconds.
 
 - A downed player gets up when the other holds USE beside them for three seconds; a short break does not start it over. Both screens show the time left for that: 60 seconds, which the host can change on the **Co-op** page.
-  After that the downed player dies, the mission fails and the last checkpoint loads, as it does when both are down. Whoever is shut in, as in a blown up bunker, is brought out beside the other.
+  After that the downed player dies, the mission fails and the last checkpoint loads, as it does when both are down. Whoever lies where the other cannot get to, as in a blown up bunker or in the back of a truck, is brought out beside them. A downed player can also give up: holding USE for three seconds loads the last checkpoint.
 - The co-op key (**T**), tapped, marks the enemy or the place you look at on both screens. Held for two seconds, until the bar is full, it brings the friend to the host.
 - The compass shows the other player as a light blue arrow, red while they are down.
 - The host's **F5** saves the game (three saves take turns; not while a player is down or badly hurt), **F9** held for a second loads the last save.
-- A checkpoint also saves while the players are far apart: each keeps their own place. It waits while a player is down.
+- A checkpoint also saves while the players are far apart: each keeps their own place. No checkpoint is saved while a player is down: it waits until both are up.
 - If the friend leaves or the line drops, the host plays on, and the friend's game keeps trying to come back. If the host quits, the **Co-op** page opens on the friend's screen and says so.
   Each start of the host's game makes a new invite code and the old one stops working: after a restart, give the friend the new one, to enter on the **Co-op** page.
 - Co-op keeps its own saves (`main/players/<profile>/coop`) and its own last save. The host's saves of playing alone are neither used nor overwritten.

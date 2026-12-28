@@ -320,6 +320,7 @@ static void Hint(const char* s) {
 
 static void SaveNow() {
     static int turn;
+    g_saveLater = false;
     if (g_down[0] || g_down[1]) return Hint("Cannot save while a player is down.");
     if (Health(E0) * 3 < g_maxHealth[0] || (g_joined && Health(E1) * 3 < g_maxHealth[1]))
         return Hint("Cannot save while a player is badly hurt.");
@@ -351,7 +352,7 @@ void SaveKeys() {
         since = 0;
         return;
     }
-    if (saves && now - last >= 2000) {
+    if ((saves || (g_saveLater && !g_down[0] && !g_down[1])) && now - last >= 2000) {
         last = now;
         SaveNow();
     }

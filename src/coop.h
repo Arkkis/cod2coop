@@ -66,6 +66,7 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weapon, float* d
 void Downed(); // each server frame
 int ReviveLeft(); // seconds until the one who is down dies; 0: no limit, -1: they get up by themselves, -2: too late
 int HelpedUp(); // how far the one who is down has been helped up, in percent
+int GivingUp(); // how long they have held USE to give up, in percent
 void HurtScreen(u32 huds);
 void SetReviveTime(int seconds); // until a downed player dies without help; 0: never
 void HookHealth();
@@ -87,6 +88,7 @@ extern bool g_loaded; // a save was loaded since the last server frame
 const char* MapName();
 void FindKept();
 void SaveKeys(); // host, each picture: the save and reload keys
+extern bool g_saveLater; // the save at the start of a mission waits until nobody is down
 int LoadHeld();  // how far the reload key has been held, in percent
 void Join(bool all);
 void HookCheckpoints();
@@ -155,6 +157,7 @@ void TakeValue(const Bytes& b);
 void SendValue(const char* name, const std::string& value); // to the guest
 void Values(bool link); // link: a new one has begun
 void KeepTexts(); // host: the header is about to be written
+extern bool g_headed; // host: the guest has been sent the header
 void NewTexts();  // guest: a header has come
 void LogState(int time, u32 ps);
 void LogTables(); // host

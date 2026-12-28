@@ -9,6 +9,8 @@ bool g_down[2];
 bool g_over; // both were down: player 2 lies there until the mission starts over
 int g_upAt;
 static int g_help[2], g_lain[2]; // ms: helped, and down
+static int g_quit[2];            // ms: how long the one who is down has held USE to give up; -1: not let go since the hit
+static bool g_wants[2];          // holds USE while down
 static int g_reviveTime;         // ms until a downed player dies without help; 0: never
 int g_maxHealth[2];
 typedef void(__cdecl* Die)(u32, u32, u32, int, int, int, float*, int);
@@ -87,6 +89,8 @@ void __cdecl hDie(u32 e, u32 by, u32 who, int dmg, int mod, int weap, float* dir
     LeaveCannon(e);
     g_down[n] = true;
     g_help[n] = g_lain[n] = 0;
+    g_quit[n] = -1;
+    g_wants[n] = true;
     Health(e) = 1;
     Flags(e) = (Flags(e) & ~0x20u) | 5; // no more damage, no target for the enemy
     SayTo(!n, "Your friend is down. Help them up."); // their own screen tells the one who is down
@@ -184,7 +188,7 @@ static void __cdecl hDamaged(u32 e, u32 by, u32 who, float* dir, float* at, int 
 // Whoever is down gets up when the other one has held USE beside them for three seconds; a short break costs little of
 // what was done. On a ride nobody can get to the other, so it passes by itself. Whoever is not up
 // after the time in g_reviveTime dies, and the mission is lost; it stands still while they are helped. Whoever lies where
-// the other one cannot get to is brought out beside them.
+// the other one cannot get to is brought out beside them. Whoever is down can give up by holding USE.
 static void HelpUp(int dt) {
     for (int n = 0; n < 2; n++) {
         u32 e = Ent(n), p = Ps(e), q = Ps(Ent(!n));
@@ -205,12 +209,21 @@ static void HelpUp(int dt) {
             g_help[n] += dt / 3;
         else
             g_help[n] = std::max(0, g_help[n] - dt / 2);
+        if (!g_wants[n] || (g_quit[n] >= 0 && (helps || ride)))
+            g_quit[n] = 0;
+        else if (g_quit[n] >= 0)
+            g_quit[n] += dt;
         if (g_help[n] >= 3000) {
             Up(n, g_maxHealth[n] / 2);
             Each(n, "You are back up.", "Your friend is back up.");
         } else if (!helps && !ride && g_reviveTime && (g_lain[n] += dt) >= g_reviveTime) {
             static const char *own = "Nobody helped you up in time. Loading the last checkpoint.",
                               *other = "Nobody helped your friend up in time. Loading the last checkpoint.";
+            Lose(n ? other : own, n ? own : other);
+            return;
+        } else if (g_quit[n] >= 3000) {
+            static const char *own = "You gave up. Loading the last checkpoint.",
+                              *other = "Your friend gave up. Loading the last checkpoint.";
             Lose(n ? other : own, n ? own : other);
             return;
         } else if (!g_down[!n] && !Link(E0) && !Link(E1) && d >= 130 * 130 && ShutIn(n) && Bring(n))
@@ -230,6 +243,11 @@ int ReviveLeft() {
 int HelpedUp() {
     int n = g_down[1];
     return g_down[n] ? std::min(100, g_help[n] / 30) : 0;
+}
+
+int GivingUp() {
+    int n = g_down[1];
+    return g_down[n] ? std::min(100, std::max(0, g_quit[n]) / 30) : 0;
 }
 
 // The mission's scripts look after player 1 only: the same rules for player 2.
@@ -390,6 +408,7 @@ static void __cdecl HostAhead(u32 move) {
 extern "C" void __cdecl CmdHook(u32 e) {
     int n = EntNo(e);
     if (n > 1 || !(g_down[n] || (n && (g_over || (g_tank && g_tankOut))))) return;
+    g_wants[n] = G(u32, Ps(e) + 0x85c4 + 4) & 0x28;
     Lie(Ps(e) + 0x85c4);
 }
 

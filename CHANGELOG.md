@@ -4,6 +4,11 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.9
+
+- A downed player can give up by holding USE for three seconds: the last checkpoint loads. The text on their screen says so, and a bar shows how long to hold.
+- A downed player in the back of a truck, as at the start of the first mission, is brought out beside the friend who cannot climb up to them.
+- The save at the start of a mission also waits until nobody is down, as the other checkpoints do, and none is made at a mission's end while someone is.
 - In the first mission each player sees their own co-op keys for a few seconds. The host also sees the keys to save and load.
 - F9 must be held for a second to load the last save. A short press only says so, so that one wrong key no longer throws away what both have played.
 - When the host quits, the guest's Co-op page opens by itself and says why, and what to do if the host restarted the game.
@@ -13,6 +18,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 - The host sees in the game when the friend joins or the connection has a problem, and a countdown while the friend's game loads.
 - The Co-op page has its settings in groups, says what each one does, and answers when a key is changed. New buttons: Stop co-op, and Check for update. Host and Join ask before they end a mission.
 - If the versions differ, the page says who has the older one and what to do. If no connection comes about, it says what to check.
+- A player who goes down in a bunker is brought out beside their friend also when the mission's own explosion has shut them in. Before, this did not happen. Low walls that a player can climb over no longer count as shutting someone in.
+- After a save is loaded, the guest gets the sounds and texts that came just before the game was saved. One could be missing before.
 - Co-op stands above Options in the main menu. In a mission, the menu says that the game goes on while it is open.
 
 ## 0.1.8

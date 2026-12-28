@@ -17,7 +17,7 @@ void CopyModel(u32 to, u32 from) {
     ModelChanged(to);
 }
 
-static const u32 SOLID = 0x810011;
+static const u32 SOLID = 0x810011, VAULT = 0x1000000; // VAULT: marks a wall or ledge one can climb over
 
 // The answer of a trace. in: it starts inside something.
 struct Tr {
@@ -29,13 +29,13 @@ struct Tr {
     bool ladder() const { return rest[12] & 8; }
 };
 
-static void Trace(Tr& r, const float* from, const float* to, float tall = 60) {
+static void Trace(Tr& r, const float* from, const float* to, float tall = 60, u32 what = SOLID) {
     float lo[3] = {-15, -15, 0}, hi[3] = {15, 15, tall};
     memset(&r, 0, sizeof r);
     int was = Contents(E1);
     Contents(E1) = 0; // the guest is not in the way
     ((void(__cdecl*)(Tr*, const float*, float*, float*, const float*, int, int))G(u32, 0x5a9190 + 12))(&r, from, lo, hi,
-                                                                                                       to, 0, SOLID);
+                                                                                                       to, 0, what);
     Contents(E1) = was;
 }
 
@@ -387,7 +387,7 @@ bool ShutIn(int n) {
         float z;
         bool flat;
     };
-    static const int GRID = 16, MOST = 3000, EACH = 30; // a door is wider than the player by more than GRID
+    static const int GRID = 16, MOST = 3000, EACH = 30, CLIMB = 50; // a door is wider than the player by more than GRID
     static std::vector<Cell> cells;
     static std::set<std::tuple<int, int, int>> seen;
     static size_t next;
@@ -419,9 +419,9 @@ bool ShutIn(int n) {
             Cell to = {c.x + (i == 0) - (i == 1), c.y + (i == 2) - (i == 3), 0, true};
             // Crawling over a step, jumping, or dropping down from higher ground. Rubble can be a shell that only stops
             // those who come from outside, so this looks from there to here.
-            for (float up : {18.f, 40.f, 120.f}) {
+            for (float up : {2.f, 18.f, 30.f, 40.f, 60.f, 120.f}) {
                 float a[3] = {x, y, c.z + up}, b[3] = {from[0] + to.x * GRID, from[1] + to.y * GRID, a[2]};
-                float dn[3] = {b[0], b[1], b[2] - 2000}, tall = up > 18 ? 48 : 12;
+                float dn[3] = {b[0], b[1], b[2] - 2000}, tall = up > 18 ? 48 : 30 - up; // 30: lying down
                 Tr t;
                 Trace(t, b, dn, tall);
                 if (t.in()) continue;
@@ -431,10 +431,21 @@ bool ShutIn(int n) {
                 Trace(t, b, a, tall);
                 if (t.frac < 1 && t.ladder()) open = true;
                 if (t.in() || t.frac < 1) continue;
+                float feet[3] = {x, y, c.z + 12};
+                Trace(t, a, feet, tall); // from outside one stands on the rubble, and does not get under it
+                if (t.in() || t.frac < 1) continue;
                 if (!ground) open = true;
                 if (open) break;
-                // too high or too steep to climb, or for a hand from below
-                if (to.z < c.z - (c.x || c.y ? 60 : 100) || (to.z < c.z - 1 && !c.flat)) continue;
+                // too high or too steep to climb: a jump gets the feet over what is 39 higher, and what stands in the
+                // way counts too, as the tailgate of a truck. Beside where they lie a hand from below is enough.
+                float rise = c.z + up - to.z;
+                if (rise > CLIMB && ((c.x || c.y) || to.z < c.z - 100)) {
+                    if (rise > 62) continue;
+                    float low[3] = {b[0], b[1], to.z + 18}, on[3] = {x, y, to.z + 18};
+                    Trace(t, low, on, 40, VAULT);
+                    if (!t.in() && t.frac == 1) continue;
+                }
+                if (to.z < c.z - 1 && !c.flat) continue;
                 if (seen.insert({to.x, to.y, (int)lroundf((to.z - from[2]) / 32)}).second) cells.push_back(to);
                 break;
             }
@@ -442,11 +453,18 @@ bool ShutIn(int n) {
     }
     if (cells.size() > MOST) open = true;
     if (!open && next < cells.size()) return false;
-    float* o = PsOrigin(Ps(Ent(!n)));
+    float o[3];
+    memcpy(o, PsOrigin(Ps(Ent(!n))), 12);
+    {
+        float up[3] = {o[0], o[1], o[2] + 18}, dn[3] = {o[0], o[1], o[2] - 100}; // not where a jump gets them
+        Tr t;
+        Trace(t, up, dn, 12);
+        if (!t.in() && t.frac < 1) o[2] = up[2] - 118 * t.frac;
+    }
     for (size_t i = 0; i < cells.size() && !open; i++) {
         float a[3] = {o[0], o[1], o[2] + 40};
         float b[3] = {from[0] + cells[i].x * GRID, from[1] + cells[i].y * GRID, cells[i].z + 40};
-        if (hypotf(a[0] - b[0], a[1] - b[1]) >= 100 || fabsf(a[2] - b[2]) >= 80) continue;
+        if (hypotf(a[0] - b[0], a[1] - b[1]) >= 100 || b[2] - a[2] >= 40 || a[2] - b[2] >= 80) continue;
         Tr t;
         Trace(t, a, b, 12);
         open = t.frac == 1;

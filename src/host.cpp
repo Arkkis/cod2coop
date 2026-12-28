@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <algorithm>
 
-bool g_streaming, g_joined;
+bool g_streaming, g_joined, g_headed;
 int g_first;
 u32 g_restarts;
 
@@ -266,6 +266,7 @@ extern "C" void __cdecl SnapHook(u32 cl) {
         bool c = h == g_restarts;
         NetSendReliable(c ? 'C' : 'H', g_cap);
         if (!c) Log("header sent, %u bytes", g_cap.size());
+        g_headed = true;
         h = g_restarts;
         g_cap.clear();
     }
@@ -432,6 +433,7 @@ static void Stream() {
     } else if (!g_recording) {
         g_cap.clear();
         g_streaming = true;
+        g_headed = false;
         KeepTexts();
         Cmd("record coop");
         Log("streaming");

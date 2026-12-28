@@ -157,11 +157,13 @@ void LoadGuns(bool level) {
 
 void KeepTexts() {
     SendGuns(true);
-    for (int i = 0; i < TEXTS; i++) g_text[i] = Str(ConfigStr(i));
+    // the header is written from what the host's own game has heard, which can be behind its server
+    for (int i = 0; i < TEXTS; i++) g_text[i] = Str(G(u16, 0x6204f0 + i * 2));
 }
 
 static void SendTexts() {
     SendGuns(false);
+    if (!g_headed) return; // the guest forgets what comes before the header
     for (int i = 0; i < TEXTS; i++) {
         const char* s = Str(ConfigStr(i));
         if (Own(i) || g_text[i] == s) continue;

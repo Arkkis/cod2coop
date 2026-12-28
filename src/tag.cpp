@@ -23,6 +23,7 @@ struct Mate {
 static Marker g_mark[2];
 static Mate g_mate;
 static int g_helped; // percent: how far the one who is down has been helped up
+static int g_quit;   // percent: how long they have held USE to give up
 static int g_left;   // seconds until they die, or what else ReviveLeft tells
 static std::string g_big; // in the middle of the screen, why the mission starts over
 static DWORD g_bigAt;
@@ -200,6 +201,8 @@ void Tags() {
     }
     int helped = HelpedUp() / 4 * 4;
     if (fresh || helped != g_helped) SendValue("helped", std::to_string(g_helped = helped));
+    int quit = GivingUp() / 4 * 4;
+    if (fresh || quit != g_quit) SendValue("giveup", std::to_string(g_quit = quit));
     int left = ReviveLeft();
     if (fresh || left != g_left) SendValue("left", std::to_string(g_left = left));
     // the guest's game knows the host's place only while they could see each other
@@ -216,7 +219,7 @@ void Tags() {
 
 void ClearTags() {
     g_mark[0].on = g_mark[1].on = false;
-    g_mate.down = g_helped = g_left = 0;
+    g_mate.down = g_helped = g_quit = g_left = 0;
 }
 
 // ---- guest
@@ -233,6 +236,10 @@ bool MeDown() {
 bool TakeTag(const char* name, const char* v) {
     if (!strcmp(name, "mate")) {
         sscanf(v, "%f %f %f %d %f", &g_mate.at[0], &g_mate.at[1], &g_mate.at[2], &g_mate.down, &g_mate.yaw);
+        return true;
+    }
+    if (!strcmp(name, "giveup")) {
+        g_quit = atoi(v);
         return true;
     }
     if (!strcmp(name, "helped")) {
@@ -424,6 +431,15 @@ static void TimeLeft(bool me) {
     else if (*left)
         snprintf(b, sizeof b, "%s to help your friend up", left);
     if (*b) Line(b, 0.56f, me ? kMe : kOther, me ? 0.45f : 0.36f);
+    if (!me || g_left < 0 || g_helped > 0) return;
+    if (g_quit > 0) {
+        Line("Giving up. Keep holding.", 0.62f, kOther);
+        Bar(0.64f, g_quit, kOther);
+    } else {
+        char how[340];
+        snprintf(how, sizeof how, "Hold %s to give up and load the last checkpoint", UseKey());
+        Line(how, 0.62f, kOther);
+    }
 }
 
 // While the co-op key is held to bring the players together. A tap marks, and shows no bar.

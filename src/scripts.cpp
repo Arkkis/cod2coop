@@ -514,6 +514,18 @@ static void __cdecl hBusy(u32 ref) {
     if (busy) Yes();
 }
 
+// The saves at the start and end of a mission ask nothing first: the first one is made when nobody is down any more, the
+// last one is left out.
+static Method oSave;
+bool g_saveLater;
+
+static void __cdecl hSave(u32 ref) {
+    if (!g_joined || !(g_down[0] || g_down[1])) return oSave(ref);
+    const char* name = G(int, 0xa0189c) && G(u32, g_argTop + 4) == 2 ? Str(G(u32, g_argTop)) : "";
+    g_saveLater = !_stricmp(name, "levelstart");
+    Log("no save \"%s\" while a player is down", name);
+}
+
 // Some scripts hurt the player again and again until they are dead. Here they are only down, and would be down again as
 // soon as they are up. Du Hoc's scripts ask isalive: whoever is down is dead to them, and they stop. Decoytown's looks at
 // the health and never stops: it hits again only when player 1 has had time to walk back, and goes over the edge anew.
@@ -756,6 +768,7 @@ void HookScripts() {
     Script(0x570adc, "isfiring", (void*)hBusy<1>, &oBusy[1]);
     Script(0x570ae8, "ismeleeing", (void*)hBusy<2>, &oBusy[2]);
     Script(0x56f120, "dodamage", (void*)hDamage, &oDamage);
+    Script(0x5a6130, "savegame", (void*)hSave, &oSave);
     Script(0x5a5d40, "isalive", (void*)hAlive, &oAlive);
     Script(0x570ce4, "cansee", (void*)hSee, &oSee);
     Script(0x570ed0, "setgoalentity", (void*)hGoal, &oGoal);
