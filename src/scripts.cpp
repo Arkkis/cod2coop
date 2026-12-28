@@ -624,6 +624,22 @@ static void __cdecl hUseBy(u32 ref) {
     oUseBy(ref);
 }
 
+static Method oSolid;
+
+// Invisible walls that close behind the first player to pass, so that nobody goes back: the other one could not follow.
+static void __cdecl hSolid(u32 ref) {
+    static const char* const walls[][2] = {{"downtown_sniper", "snipezone_blocker"},
+                                           {"silotown_assault", "nobacktrack"},
+                                           {"moscow", "player_basement_move_blocker"}};
+    if (g_joined && ref < 0x10000)
+        for (auto& w : walls)
+            if (!strcmp(w[0], MapName()) && !strcmp(w[1], Str(TargetName(Ent(ref))))) {
+                Log("wall %s stays open", w[1]);
+                return;
+            }
+    oSolid(ref);
+}
+
 // A gun or vehicle that the other player is on: nothing happens, where the game would stop with an error.
 extern "C" void SeatEntry();
 __asm__(".globl _SeatEntry\n"
@@ -746,6 +762,7 @@ void HookScripts() {
     Script(0x56f378, "shellshock", (void*)hShock, &oShock);
     Script(0x56f390, "viewkick", (void*)hKick, &oKick);
     Script(0x56f06c, "useby", (void*)hUseBy, &oUseBy);
+    Script(0x5702f4, "solid", (void*)hSolid, &oSolid);
     Script(0x570944, "hasweapon", (void*)hHas, &oHas);
     Script(0x5709e0, "attackbuttonpressed", (void*)hAttack, &oAttack);
     Script(0x5709ec, "meleebuttonpressed", (void*)hMelee, &oMelee);

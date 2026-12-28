@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The guest is no longer shut out by an invisible wall that closed behind the host. This was upstairs in the Comrade Sniper mission, and could also happen in the silo town mission and in the basement of the Moscow training mission.
+
 ## 0.1.7
 
 - After the host loads a save, the guest no longer sees a car or another wrong model around their own gun: the guest has their hands back.
