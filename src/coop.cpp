@@ -55,8 +55,8 @@ static void HookExit() {
 static void Start(bool host, const char* join, bool menu) {
     g_host = host;
     g_guest = !host;
-    u32 a = 0x4acfb0;
-    Poke(0x4acfb4, (void*)a, 4); // a player entity is drawn like any model
+    u32 a = (u32)MateEntry;
+    Poke(0x4acfb4, &a, 4);
     for (u32 c : {0x44ab8c, 0x40fa2f, 0x40f8fe}) HookCall(c, (void*)hFullMenu);
     HookSettings();
     HookTags();

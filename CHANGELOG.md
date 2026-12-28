@@ -4,6 +4,9 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The host no longer sees the guest as an enemy soldier: both players look like the nearest friendly soldier, also when an enemy is closer.
+- When the guest joins in a pipe or another narrow place, there is more often room for them beside the host. If the two still stand inside each other, the other player's body and gun no longer fill the picture.
+
 ## 0.1.5
 
 - The guest's game no longer stops with "No XModel loaded for item index" when a weapon lies on the ground that only the host's game had loaded, such as one from a save or from the mission before.

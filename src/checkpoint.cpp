@@ -168,6 +168,51 @@ static void Return() {
     g_back = 0;
 }
 
+static bool Friend(u32 e) {
+    return Health(e) > 0 && Sentient(e) && Sentient(E0) && G(int, Sentient(e) + 4) == G(int, Sentient(E0) + 4);
+}
+
+// Both players look like the friendly soldier nearest to the host. With none alive anywhere they look like any soldier
+// until there is one.
+static bool g_undressed;
+
+static u32 Dress() {
+    float *o = PsOrigin(Ps(E0)), best[2] = {1e18f, 1e18f};
+    u32 who[2] = {};
+    for (int i = 2; i < g_entities; i++) {
+        u32 e = Ent(i);
+        if (!InUse(e) || Type(e) != SOLDIER || !Model(e)) continue;
+        float d = hypotf(Origin(e)[0] - o[0], Origin(e)[1] - o[1]);
+        bool f = Friend(e);
+        if (d < best[f]) {
+            best[f] = d;
+            who[f] = e;
+        }
+    }
+    u32 from = who[1] ? who[1] : who[0];
+    g_undressed = !who[1];
+    if (from) {
+        CopyModel(E0, from);
+        CopyModel(E1, from);
+    }
+    Log("both look like entity %d, %s", from ? EntNo(from) : -1, who[1] ? "a friend" : "no friend is there");
+    return from;
+}
+
+// Each server frame.
+void DressAgain() {
+    static int next;
+    if (!g_undressed || (g_time < next && next - g_time <= 1000)) return;
+    next = g_time + 1000;
+    for (int i = 2; i < g_entities; i++) {
+        u32 e = Ent(i);
+        if (InUse(e) && Type(e) == SOLDIER && Model(e) && Friend(e)) {
+            Dress();
+            return;
+        }
+    }
+}
+
 // The guest comes in with the host's weapons and stance, and both look like the soldier nearest to the host. Not all:
 // the looks again, once the mission has put the host at the start.
 void Join(bool all) {
@@ -197,21 +242,7 @@ void Join(bool all) {
         ForgetGuns();
         if (g_back) Return();
     }
-    float best = 1e18f;
-    u32 from = 0;
-    for (int i = 2; i < g_entities; i++) {
-        u32 e = Ent(i);
-        if (!InUse(e) || Type(e) != SOLDIER || !Model(e)) continue;
-        float dx = Origin(e)[0] - o[0], dy = Origin(e)[1] - o[1], d = dx * dx + dy * dy;
-        if (d < best) {
-            best = d;
-            from = e;
-        }
-    }
-    if (from) {
-        CopyModel(E0, from);
-        CopyModel(E1, from);
-    }
+    u32 from = Dress();
     u32 q = all ? p1 : p0;
     if (int w = PsWeapon(q) ? PsWeapon(q) : PsWanted(p0))
         if (all || !PsWanted(p1)) SelectHook(w, 0);

@@ -192,6 +192,7 @@ static void GuestInputs() {
     }
     Remember();
     Follow();
+    DressAgain();
     Downed();
     Places();
     Tags();

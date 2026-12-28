@@ -49,12 +49,14 @@ static float NearestActor(const float* o) {
 
 // A place beside the host. Riding: the best there is; on foot: only free ground the host could walk to.
 static bool Spot(bool riding, float* out) {
-    static const float turn[8] = {0, 45, -45, 90, -90, 135, -135, 180};
+    // close enough together that one of them runs along a pipe
+    static const float turn[16] = {0,  22.5,  -22.5, 45,    -45, 67.5,  -67.5,  90,
+                                   -90, 112.5, -112.5, 135, -135, 157.5, -157.5, 180};
     u32 p0 = Ps(E0);
     float* h = PsOrigin(p0);
     float score = -1e9f;
     for (float r = 45; r < (riding ? 50 : 140); r += 40) {
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 16; i++) {
             float a = (PsAngles(p0)[1] + turn[i]) * 0.0174533f;
             float up[3] = {h[0], h[1], h[2] + 18}, o[3] = {h[0] + r * cosf(a), h[1] + r * sinf(a), h[2] + 18};
             Tr t;
@@ -67,7 +69,7 @@ static bool Spot(bool riding, float* out) {
             float z = floor ? o[2] - 78 * g.frac + 0.25f : h[2] + 4;
             if (riding && fabsf(z - h[2]) > 20) z = h[2] + 4;
             if (!riding && (!clear || !floor)) continue;
-            float s = NearestActor(o) - i * 2 + (clear ? 30 : 0) - r * 0.2f;
+            float s = NearestActor(o) - i + (clear ? 30 : 0) - r * 0.2f;
             if (s > score) {
                 score = s;
                 out[0] = o[0];

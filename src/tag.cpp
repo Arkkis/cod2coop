@@ -221,6 +221,30 @@ static bool Shown(int n, float* at) {
     return true;
 }
 
+// With no room for both, as in a pipe, the players can stand inside each other. The picture would then show the other
+// one's body and gun from within.
+extern "C" int __cdecl InsideMate() {
+    float at[3];
+    const float* eye = (float*)0xf79150;
+    if (!Shown(1, at) || (g_mate.down & (g_host ? 2 : 1))) return 0;
+    float up = eye[2] - at[2];
+    return hypotf(at[0] - eye[0], at[1] - eye[1]) < 22 && up > -10 && up < 80;
+}
+
+// A player entity is drawn like any model, 4acf53, or not at all.
+__asm__(".globl _MateEntry\n"
+        "_MateEntry:\n"
+        " pushal\n"
+        " call _InsideMate\n"
+        " testl %eax,%eax\n"
+        " popal\n"
+        " jne 1f\n"
+        " pushl $0x4acf53\n"
+        " ret\n"
+        "1:\n"
+        " popl %ebx\n"
+        " ret\n");
+
 static u32 Bits(float f) {
     u32 u;
     memcpy(&u, &f, 4);

@@ -37,6 +37,8 @@ void Face(u32 ps, const float* angles); // turns a player whose mouse stands som
 void Look();                            // the guest looks the same way as the host
 u32 HostTank();
 void Follow(); // each server frame
+void DressAgain(); // each server frame
+extern "C" void MateEntry();
 bool Bring();  // the guest beside the host; false: they are on one ride already, or there is no room
 void HookPlace();
 
