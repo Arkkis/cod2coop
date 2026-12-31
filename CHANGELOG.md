@@ -4,6 +4,8 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+## 0.1.10
+
 - The mod no longer hooks into the call that shows each picture, which the Steam overlay uses too. This may be why the game closed during the intro video on some PCs.
 - A crash that ran out of stack memory is now in the crash report, with the overlays that were loaded.
 
