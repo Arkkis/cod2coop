@@ -169,22 +169,22 @@ static void Window(HWND h, const D3DPRESENT_PARAMETERS* p) {
     if (atoi(on)) Borderless(true);
 }
 
-typedef HRESULT(WINAPI* PresentFn)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 typedef HRESULT(WINAPI* ResetFn)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 typedef HRESULT(WINAPI* CreateDevFn)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
                                      IDirect3DDevice9**);
-static bool g_in;
-static PresentFn oPresent;
 static ResetFn oReset;
 static CreateDevFn oCreateDev;
+
+#ifdef COOP_TEST
+// Only for the video: the overlays of Steam and others sit on the same calls.
+typedef HRESULT(WINAPI* PresentFn)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
+static bool g_in;
+static PresentFn oPresent;
 static u32 g_presents;
 
 static HRESULT WINAPI hPresent(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) {
     if (!g_presents++) Log("device present");
-    ReportBeat();
-#ifdef COOP_TEST
     Capture(d);
-#endif
     g_in = true;
     HRESULT x = oPresent(d, a, b, h, r);
     g_in = false;
@@ -202,13 +202,12 @@ static HRESULT WINAPI hSwap(IDirect3DSwapChain9* c, const RECT* a, const RECT* b
     }
     IDirect3DDevice9* d = 0;
     if (!g_in && SUCCEEDED(c->GetDevice(&d))) {
-#ifdef COOP_TEST
         Capture(d);
-#endif
         d->Release();
     }
     return oSwap(c, a, b, h, r, f);
 }
+#endif
 
 static HRESULT WINAPI hReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p) {
 #ifdef COOP_TEST
@@ -232,16 +231,19 @@ static HRESULT WINAPI hCreateDev(IDirect3D9* s, UINT ad, D3DDEVTYPE t, HWND h, D
     HRESULT r = oCreateDev(s, ad, t, h, f, p, o);
     if (SUCCEEDED(r) && o && *o) {
         void** vt = *(void***)*o;
-        VPatch(vt, 17, (void*)hPresent, (void**)&oPresent);
         VPatch(vt, 16, (void*)hReset, (void**)&oReset);
+#ifdef COOP_TEST
+        VPatch(vt, 17, (void*)hPresent, (void**)&oPresent);
         IDirect3DSwapChain9* c = 0;
         if (SUCCEEDED((*o)->GetSwapChain(0, &c)) && c) {
             VPatch(*(void***)c, 3, (void*)hSwap, (void**)&oSwap);
             c->Release();
         }
+#endif
         Window(h, p);
     }
     Log("CreateDevice %ux%u windowed %d = %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed, r);
+    ReportModules(); // the graphics driver and overlays come with the device
     return r;
 }
 

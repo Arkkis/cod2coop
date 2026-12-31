@@ -151,7 +151,7 @@ static void Save(const char* name) {
     CloseHandle(f);
 }
 
-static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
+static void Crash(EXCEPTION_POINTERS* e, DWORD thread) {
     if (!InterlockedExchange(&g_busy, 1)) {
         static u32 stack[STACK];
         const EXCEPTION_RECORD& r = *e->ExceptionRecord;
@@ -159,7 +159,7 @@ static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
         Add("error %lx", r.ExceptionCode);
         if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters > 1)
             Add(" %s %lx", r.ExceptionInformation[0] ? "writing" : "reading", (DWORD)r.ExceptionInformation[1]);
-        Add(", %s thread\r\n", GetCurrentThreadId() == g_mainId ? "main" : "another");
+        Add(", %s thread\r\n", thread == g_mainId ? "main" : "another");
         int n = CopyStack(e->ContextRecord->Esp, stack);
         char what[32];
         snprintf(what, sizeof what, "CRASH %08lx", r.ExceptionCode);
@@ -167,6 +167,33 @@ static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
         Place(*e->ContextRecord, stack, n);
         Save("coop-crash.txt");
     }
+}
+
+// After a stack overflow the thread has no room left to write a report, and Windows ends the game without a word: another
+// thread writes it.
+static HANDLE g_full, g_written;
+static EXCEPTION_POINTERS* volatile g_fullAt;
+static volatile DWORD g_fullThread;
+
+static LONG CALLBACK StackFull(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW && !g_fullAt) {
+        g_fullThread = GetCurrentThreadId();
+        g_fullAt = e;
+        SetEvent(g_full);
+        WaitForSingleObject(g_written, 5000);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static DWORD WINAPI WriteFull(void*) {
+    WaitForSingleObject(g_full, INFINITE);
+    Crash(g_fullAt, g_fullThread);
+    SetEvent(g_written);
+    return 0;
+}
+
+static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
+    Crash(e, GetCurrentThreadId());
     return g_before ? g_before(e) : EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -231,19 +258,24 @@ static DWORD WINAPI Watch(void*) {
 }
 
 // The other mods beside the game, by file name in the report.
-static void Modules() {
+void ReportModules() {
+    static HMODULE seen[256];
+    static int count;
     char win[MAX_PATH], p[MAX_PATH];
     int n = GetWindowsDirectoryA(win, sizeof win);
     HMODULE self = 0;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       (char*)Modules, &self);
+                       (char*)ReportModules, &self);
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
     if (s == INVALID_HANDLE_VALUE) return;
     MODULEENTRY32 m = {};
     m.dwSize = sizeof m;
     for (BOOL ok = Module32First(s, &m); ok; ok = Module32Next(s, &m)) {
         snprintf(p, sizeof p, "%s", m.szExePath);
-        if (m.hModule != GetModuleHandleA(0) && m.hModule != self && _strnicmp(p, win, n)) Log("[COOP] module: %s", p);
+        if (m.hModule == GetModuleHandleA(0) || m.hModule == self || !_strnicmp(p, win, n)) continue;
+        if (count == 256 || std::find(seen, seen + count, m.hModule) != seen + count) continue;
+        seen[count++] = m.hModule;
+        Log("[COOP] module: %s", p);
     }
     CloseHandle(s);
 }
@@ -255,10 +287,18 @@ void ReportEnd() {
 void ReportInit(const char* log) {
     Log("[COOP] log started, version " MOD_VERSION ", build " __DATE__ " " __TIME__ ", 0 ms after the process started");
     Log("[COOP] asi loaded into %s 1.3", gameInfo.name);
-    Modules();
+    ReportModules();
     g_mainId = GetCurrentThreadId();
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);
+    ULONG spare = 16384; // enough for StackFull
+    SetThreadStackGuarantee(&spare);
+    g_full = CreateEventA(0, FALSE, FALSE, 0);
+    g_written = CreateEventA(0, FALSE, FALSE, 0);
+    if (HANDLE t = CreateThread(0, 65536, WriteFull, 0, 0, 0)) {
+        CloseHandle(t);
+        AddVectoredExceptionHandler(1, StackFull);
+    }
     g_before = SetUnhandledExceptionFilter(Crashed);
     if (HANDLE t = CreateThread(0, 65536, Watch, 0, 0, 0)) CloseHandle(t);
     Log("[COOP] crash watch on");

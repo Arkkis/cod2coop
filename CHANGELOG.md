@@ -4,6 +4,9 @@ What changed for players, newest first. Changes not yet in a release wait under 
 
 ## Unreleased
 
+- The mod no longer hooks into the call that shows each picture, which the Steam overlay uses too. This may be why the game closed during the intro video on some PCs.
+- A crash that ran out of stack memory is now in the crash report, with the overlays that were loaded.
+
 ## 0.1.9
 
 - A downed player can give up by holding USE for three seconds: the last checkpoint loads. The text on their screen says so, and a bar shows how long to hold.

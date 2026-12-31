@@ -16,6 +16,7 @@ void Borderless(bool on);         // the window covers the screen, without a fra
 
 // ---- report.cpp: a text file after a crash or a freeze, and the lines that the crash report is made from
 void ReportInit(const char* log);
+void ReportModules(); // those that came since the last time
 void ReportEnd(); // the game closes as it should
 void ReportLine(const char* s); // of the log
 void ReportBeat();              // the game is alive
